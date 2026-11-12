@@ -444,7 +444,7 @@ describe('Typert Remote streams', () => {
     for (const websocketCompression of ['gzip', 'DEFLATE', '', 1]) {
       expect(() => TypertGatewayService.Config({ websocketCompression } as never)).toThrow()
     }
-    for (const remoteEventFallbackGraceMs of [-1, 1.5, MAX_TIMER_DELAY_MS + 1]) {
+    for (const remoteEventFallbackGraceMs of [-2, 1.5, MAX_TIMER_DELAY_MS + 1]) {
       expect(() => TypertGatewayService.Config({ remoteEventFallbackGraceMs })).toThrow()
     }
   })
@@ -1585,8 +1585,33 @@ describe('Typert Remote streams', () => {
     await unregister()
   })
 
+  it('keeps a delegated waterfall pending when no grace window is set', async () => {
+    const { ctx } = await setup(true, { remoteEventFallbackGraceMs: -1 })
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const early = await openEventClient(ctx, 'events-delegate-early')
+    const pending = pendingInvocation(ctx.extend(), undefined, 'delegated', agentId('agent-delegated'))
+
+    source.push(pending.dispatch)
+    await vi.waitFor(() => { expect(deliveredInvocation(early)).toBeDefined() })
+    // A reloaded page replays before its plugins attach, so its Client delegates. Without a
+    // deadline that hand-off must not end the request: a later Client still receives it.
+    await sendEventResult(early, deliveredInvocation(early)!, { kind: 'next' })
+    await new Promise((resolve) => { setTimeout(resolve, 40) })
+    expect(pending.resolve).not.toHaveBeenCalled()
+
+    const late = await openEventClient(ctx, 'events-delegate-late')
+    await vi.waitFor(() => { expect(deliveredInvocation(late)).toBeDefined() })
+    await sendEventResult(late, deliveredInvocation(late)!, { kind: 'result', value: 'allowed' })
+    await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'allowed' })
+    expect(pending.resolve).toHaveBeenCalledTimes(1)
+    early.socket.close()
+    late.socket.close()
+    await unregister()
+  })
+
   it('keeps an unanswered waterfall reachable for a Client that arrives when no grace window is set', async () => {
-    const { ctx } = await setup(true, { remoteEventFallbackGraceMs: null })
+    const { ctx } = await setup(true, { remoteEventFallbackGraceMs: -1 })
     const source = new RemoteEventSourceProbe()
     const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
     const pending = pendingInvocation(ctx.extend(), undefined, 'unbounded', agentId('agent-unbounded'))
@@ -1602,6 +1627,75 @@ describe('Typert Remote streams', () => {
     expect(pending.resolve).toHaveBeenCalledTimes(1)
     expect(pending.reject).not.toHaveBeenCalled()
     late.socket.close()
+    await unregister()
+  })
+
+  it('settles a pending waterfall when the answer carries a superseded Client identity', async () => {
+    const { ctx } = await setup(true, { remoteEventFallbackGraceMs: -1 })
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const client = await openEventClient(ctx, 'events-stale-identity')
+    const pending = pendingInvocation(ctx.extend(), undefined, 'stale', agentId('agent-stale'))
+
+    source.push(pending.dispatch)
+    await vi.waitFor(() => { expect(deliveredInvocation(client)).toBeDefined() })
+    // The page reconnects between the ask and the answer, so the recorded Client id no longer
+    // resolves; the decision still belongs to this owner and the request is still pending.
+    const response = await fetch(`${client.origin}/api/$events/result`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: client.cookie },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'remote-event-result-stale-identity',
+        method: '$events/result',
+        payload: {
+          args: {
+            clientId: 'superseded-client-identity',
+            eventId: deliveredInvocation(client)!.eventId,
+            outcome: { kind: 'result', value: 'allowed' },
+          },
+        },
+      }),
+    })
+    expect(response.status).toBe(200)
+    await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'allowed' })
+    expect(pending.resolve).toHaveBeenCalledTimes(1)
+    client.socket.close()
+    await unregister()
+  })
+
+  it('ignores a delegation that carries a superseded Client identity', async () => {
+    const { ctx } = await setup(true, { remoteEventFallbackGraceMs: -1 })
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const client = await openEventClient(ctx, 'events-stale-next')
+    const pending = pendingInvocation(ctx.extend(), undefined, 'stale-next', agentId('agent-stale-next'))
+
+    source.push(pending.dispatch)
+    await vi.waitFor(() => { expect(deliveredInvocation(client)).toBeDefined() })
+    const response = await fetch(`${client.origin}/api/$events/result`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: client.cookie },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: 'remote-event-result-stale-next',
+        method: '$events/result',
+        payload: {
+          args: {
+            clientId: 'superseded-client-identity',
+            eventId: deliveredInvocation(client)!.eventId,
+            outcome: { kind: 'next' },
+          },
+        },
+      }),
+    })
+    expect(response.status).toBe(200)
+    await new Promise((resolve) => { setTimeout(resolve, 60) })
+    expect(pending.resolve).not.toHaveBeenCalled()
+
+    await sendEventResult(client, deliveredInvocation(client)!, { kind: 'result', value: 'allowed' })
+    await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'allowed' })
+    client.socket.close()
     await unregister()
   })
 
