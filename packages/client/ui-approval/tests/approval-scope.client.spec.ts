@@ -45,6 +45,10 @@ async function setupScopeBench(options: { resolve?: boolean } = {}): Promise<Sco
   ctx.provide('sessions', {
     scopeOf,
     ...(options.resolve === false ? {} : { retain }),
+    // The plugin also reconciles the restored-approval projection, which reads the bound
+    // Session list; an empty list keeps this suite on Agent-scope resolution.
+    list: { getSnapshot: () => ({ byId: {} as Record<string, never> }), subscribe: () => () => {} },
+    binding: () => undefined,
   } as never)
   ctx.provide('uiSession', {
     registerPendingInteraction: () => (value: PendingApproval) => {
