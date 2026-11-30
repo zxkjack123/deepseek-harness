@@ -49,6 +49,8 @@ export interface SessionNode {
   blank: boolean
   /** A Session-scoped UI consumer is awaiting this user. */
   pendingInteraction?: SessionPendingInteractionStatus
+  /** Pending interactions waiting on this Session's delegated subtree; absent when none. */
+  pendingDescendants?: number
   running: boolean
   /** Running direct children in the loaded subagent catalog. */
   runningSubagentCount: number
@@ -92,6 +94,8 @@ export interface SearchResultNode {
   workspace: string
   /** A Session-scoped UI consumer is awaiting this user. */
   pendingInteraction?: SessionPendingInteractionStatus
+  /** Pending interactions waiting on this Session's delegated subtree; absent when none. */
+  pendingDescendants?: number
   running: boolean
   /** Running direct children in the loaded subagent catalog. */
   runningSubagentCount: number
@@ -385,6 +389,44 @@ function runningChildCount(list: SessionListState, parentId: SessionId, statuses
   ) ?? 0
 }
 
+/** Child catalog ids of one Session, empty without a loaded catalog. */
+function childIds(list: SessionListState, parentId: SessionId): readonly SessionId[] {
+  return (list.projectionsBySession[parentId]?.values.subagentCatalog ?? []).map(child => child.id)
+}
+
+/**
+ * Pending interactions waiting on a Session's delegated subtree.
+ *
+ * Children stay out of the tree, so the parent row is the only place a human
+ * learns that a delegated child blocks the parent's turn. The count covers the
+ * whole subtree reachable through each child catalog rather than direct
+ * children alone. A finished child needs no exclusion: answering or ending its
+ * turn retires the interaction, so the status map stops reporting it. Kinds
+ * without a row presentation do not count, because nothing would offer the
+ * human a way to answer them.
+ * @param list - sessions list snapshot carrying each Session's child catalog.
+ * @param parentId - the parent Session whose subtree is counted.
+ * @param statuses - unified UI status by Session.
+ * @returns how many descendants wait for the user.
+ */
+function pendingDescendantCount(
+  list: SessionListState,
+  parentId: SessionId,
+  statuses: SessionStatuses,
+): number {
+  const visited = new Set<SessionId>([parentId])
+  const pending: SessionId[] = [...childIds(list, parentId)]
+  let count = 0
+  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    const id = next
+    if (visited.has(id)) continue
+    visited.add(id)
+    if (visiblePendingKind(statuses.get(id)?.pendingInteraction?.kind) !== undefined) count += 1
+    pending.push(...childIds(list, id))
+  }
+  return count
+}
+
 function sessionNode(
   s: SessionSummary,
   list: SessionListState,
@@ -394,6 +436,7 @@ function sessionNode(
 ): SessionNode {
   const status = statuses.get(s.id)
   const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
+  const pendingDescendants = pendingDescendantCount(list, s.id, statuses)
   return {
     id: s.id,
     title: sessionTitle(s),
@@ -406,6 +449,7 @@ function sessionNode(
     updatedAt: s.updatedAt,
     ...(s.cwd === undefined || s.cwd === '' ? {} : { cwd: s.cwd }),
     ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
+    ...(pendingDescendants === 0 ? {} : { pendingDescendants }),
   }
 }
 
@@ -595,6 +639,7 @@ export function deriveSearchResults(
       const match = contentBySession.get(summary.id)
       const status = statuses.get(summary.id)
       const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
+      const pendingDescendants = pendingDescendantCount(list, summary.id, statuses)
       return {
         id: summary.id,
         title: sessionTitle(summary),
@@ -604,6 +649,7 @@ export function deriveSearchResults(
         ...(pendingInteraction === undefined
           ? {}
           : { pendingInteraction }),
+        ...(pendingDescendants === 0 ? {} : { pendingDescendants }),
         completed: status?.completionUnread === true,
         archived: archived.has(summary.id),
         ...match === undefined ? {} : { snippet: match.snippet },

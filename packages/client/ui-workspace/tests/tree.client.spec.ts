@@ -402,6 +402,48 @@ describe('deriveGroups', () => {
     ).items[0]).toMatchObject({ id: parent.id, runningSubagentCount: 1 })
   })
 
+  it('counts waiting descendants of a Session on its own row', () => {
+    const parent = summary('parent', 1)
+    const child = summary('child', 2)
+    const grandchild = summary('grandchild', 3)
+    const stopped = summary('stopped', 4)
+    const quiet = summary('quiet', 5)
+    const sessions = {
+      ...list(
+        parent, child, grandchild, quiet,
+        { ...stopped, running: false },
+      ),
+      projectionsBySession: {
+        [parent.id]: catalog('child'),
+        [child.id]: catalog('grandchild'),
+        [stopped.id]: catalog('quiet'),
+      },
+    }
+    const waiting = (id: string) => status({
+      key: `question:${id}`, kind: 'question', sessionId: sid(id),
+    } as SessionPendingInteraction)
+    // `stopped` is not in the parent's subtree, so its request never reaches that row.
+    const attention: SessionStatusSnapshot = new Map([
+      [child.id, waiting('child')],
+      [grandchild.id, waiting('grandchild')],
+      [stopped.id, waiting('stopped')],
+    ])
+    const groups = deriveGroups(
+      sessions, [workspace('project', ['parent', 'quiet'])], noRows, attention, view(['project']),
+    )
+
+    // The child's own row still holds its interaction; the parent row only counts its
+    // subtree, which includes the grandchild but not an unrelated Session.
+    expect(groups[0]!.sessions.map(node => [node.id, node.pendingInteraction, node.pendingDescendants])).toEqual([
+      [parent.id, undefined, 2],
+      [quiet.id, undefined, undefined],
+    ])
+    expect(deriveSearchResults(
+      sessions, [workspace('project', ['parent'])], 'parent', noArchive, 'default',
+      attention, { items: [], hasMore: false }, 10,
+    ).items[0]).toMatchObject({ id: parent.id, pendingDescendants: 2 })
+  })
+
   it('uses current child status only for members of the direct parent catalog', () => {
     const parent = summary('parent', 1)
     const child = { ...summary('child', 2), running: false }

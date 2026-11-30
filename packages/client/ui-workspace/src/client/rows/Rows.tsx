@@ -380,7 +380,8 @@ interface SessionStatus {
  * outranks completion reminders.
  */
 function sessionStatuses(
-  node: Pick<SessionNode, 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed'>,
+  node: Pick<SessionNode,
+    'pendingInteraction' | 'pendingDescendants' | 'running' | 'runningSubagentCount' | 'completed'>,
   t: RowTranslate,
 ): readonly [SessionStatus, ...SessionStatus[]] {
   const subagents: SessionStatus | undefined = node.runningSubagentCount === 0
@@ -421,12 +422,25 @@ function sessionStatuses(
     /* v8 ignore next -- closed PendingInteractionStatus union */
     default: return assertNever(node.pendingInteraction)
   }
-  if (pending !== undefined) return subagents === undefined ? [pending] : [pending, subagents]
-  if (node.running) {
-    const primary: SessionStatus = { state: 'ongoing', label: t('status.running') }
-    return subagents === undefined ? [primary] : [primary, subagents]
-  }
-  if (subagents !== undefined) return [subagents]
+  // A delegated child's request is answerable only from the child's own
+  // conversation, so its row fact stays a count rather than a status a click
+  // here could resolve.
+  const descendants: SessionStatus | undefined = node.pendingDescendants === undefined
+    ? undefined
+    : {
+      state: 'warning',
+      label: t(
+        node.pendingDescendants === 1
+          ? 'status.pendingDescendants.one'
+          : 'status.pendingDescendants.other',
+        { n: node.pendingDescendants },
+      ),
+    }
+  const trailing = [descendants, subagents].filter((status): status is SessionStatus => status !== undefined)
+  if (pending !== undefined) return [pending, ...trailing]
+  if (node.running) return [{ state: 'ongoing', label: t('status.running') }, ...trailing]
+  const [first, ...rest] = trailing
+  if (first !== undefined) return [first, ...rest]
   if (node.completed) return [{ state: 'done', label: t('status.completed') }]
   return [{ state: 'idle', label: t('status.idle') }]
 }

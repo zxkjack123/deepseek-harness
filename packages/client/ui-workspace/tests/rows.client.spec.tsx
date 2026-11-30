@@ -340,6 +340,23 @@ describe('workspace browser rows', () => {
     expect(screen.getByText(label)).toBeTruthy()
   })
 
+  it.each([
+    [1, '1 个待处理'],
+    [3, '3 个待处理'],
+  ] as const)('counts %i waiting descendants beside live activity', (pendingDescendants, label) => {
+    const result: SearchResultNode = {
+      id: sid('parent'), title: 'Delegating', workspace: 'Project',
+      pendingDescendants, running: true, runningSubagentCount: 0, completed: false, archived: false,
+    }
+    render(<SearchResultItem result={result} currentId={undefined}
+      onOpen={vi.fn()} onUnarchive={vi.fn()} useSessionAccess={allowAllAccess.useSessionAccess} t={t} />)
+    const row = screen.getByRole('treeitem')
+    // Running stays primary; the delegated wait is an additional warning fact.
+    expect(row.querySelector('[data-state="ongoing"]')).toBeTruthy()
+    expect(row.querySelector('[data-state="warning"]')).toBeTruthy()
+    expect(screen.getByText(label)).toBeTruthy()
+  })
+
   it('renders an active Workspace and keeps its create action separate from toggling', () => {
     const onToggle = vi.fn()
     const onCreate = vi.fn()
