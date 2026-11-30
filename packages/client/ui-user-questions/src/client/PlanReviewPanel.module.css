@@ -38,6 +38,13 @@
   line-height: 20px;
 }
 
+.attribution {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
 .footer {
   display: flex;
   align-items: center;

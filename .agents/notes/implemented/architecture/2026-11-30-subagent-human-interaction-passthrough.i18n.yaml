@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-30-subagent-human-interaction-passthrough.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-30-subagent-human-interaction-passthrough.md
+/agent-note-delegated-agents-use-the-parent-s-human-interaction-path:
+  en: ea1ec9ad9073b335
+  zh: 1a0920ccf723f746
+/agent-note-delegated-agents-use-the-parent-s-human-interaction-path/problem:
+  en: d70bae0e0761e2c6
+  zh: 1464d18e8f905371
+/agent-note-delegated-agents-use-the-parent-s-human-interaction-path/decision:
+  en: 8aabece1fdc4be94
+  zh: 34da9fd6f275aa76
+/agent-note-delegated-agents-use-the-parent-s-human-interaction-path/alternatives-considered:
+  en: 92052c46237f7337
+  zh: ab28bacdf07cf899
+/agent-note-delegated-agents-use-the-parent-s-human-interaction-path/consequences:
+  en: 30f4bd81e7980e2d
+  zh: fd3579d1f49db97b
+/agent-note-delegated-agents-use-the-parent-s-human-interaction-path/verification:
+  en: 38c9815a58ea8f21
+  zh: 01d11ee123056931

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { ConversationContentProps, ConversationViewsProps, InputZone } from '../contract/slots.ts'
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
+import { delegatedPendingSessionId } from './delegated-seat.ts'
 import css from './ConversationRoot.module.css'
 
 function ConversationSessionView({ renderSlot }: ConversationViewsProps) {
@@ -31,6 +32,19 @@ export function ConversationContent(props: ConversationContentProps) {
   const [body, setBody] = useState<HTMLDivElement | null>(null)
   const pendingInteraction = useSessionStatus(snapshot =>
     sessionId === undefined ? undefined : snapshot.get(sessionId)?.pendingInteraction)
+  const sessionRows = useSessions(s => s.byId)
+  const statuses = useSessionStatus(snapshot => snapshot)
+  // A subagent renders no Conversation of its own, so the descendant holding a
+  // pending request is named here and offered through this Session's composer.
+  const delegatedSessionId = useMemo(
+    () => delegatedPendingSessionId(sessionId, sessionRows, statuses),
+    [sessionId, sessionRows, statuses],
+  )
+  // The card names who asked, so a delegated request is not mistaken for this Session's own.
+  const delegatedTitle = useMemo(
+    () => delegatedSessionId === undefined ? undefined : sessionRows[delegatedSessionId]?.displayTitle,
+    [delegatedSessionId, sessionRows],
+  )
   const inputState = useInput(s => s)
   const cwd = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.cwd)
   const workspaces = useWorkspaces(s => s)
@@ -172,7 +186,7 @@ export function ConversationContent(props: ConversationContentProps) {
 
   const composer = renderSlotChain(
     'conversation.composer',
-    { sessionId, session, pendingInteraction },
+    { sessionId, session, pendingInteraction, delegatedSessionId, delegatedTitle },
     { fallback: composerBar, fallbackOnly: sessionId === undefined, overlay: true },
   )
 

@@ -27,6 +27,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createWaterfallRequest, PendingQuestion, type QuestionRpcChannel } from './contract/slots.ts'
 import { createQuestionDraftStore } from './draft-store.ts'
+import { seatQuestion } from './delegated.ts'
 import { QuestionComposer } from './QuestionComposer.tsx'
 import { answeredQuestionDefinition, questionReplyDefinition } from './question-reply.ts'
 import { QuestionReplyView } from './QuestionReplyView.tsx'
@@ -382,8 +383,11 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('conversation.composer', () => ctx.slots.register(
     {
       name: 'conversation.composer',
-      select: ({ pendingInteraction }: ComposerChainProps): PendingQuestion | null =>
-        pendingInteraction instanceof PendingQuestion ? pendingInteraction : null,
+      select: ({ pendingInteraction, delegatedSessionId }: ComposerChainProps): PendingQuestion | null =>
+        seatQuestion(pendingInteraction, delegatedSessionId, (sessionId) => {
+          const key = cards.keysFor(sessionId)[0]
+          return key === undefined ? undefined : cards.source(key)
+        }),
       locale: NS,
       store: questionDraftStore,
       inject: () => ({ keyedHooks: { questionCard: (key: string) => cards.source(key) } }),

@@ -571,4 +571,11 @@ export type QuestionComposerProps =
   & PropsRenderSlots<'conversation.plan-review.actions'>
   & InjectFace<{ keyedHooks: { questionCard: (key: string) => PendingQuestion | undefined } }>
   & { matched: QuestionWait }
+  & {
+    /**
+     * Human-facing name of the delegated Session that asked, when the seated
+     * request came from a subagent rather than from this Session itself.
+     */
+    delegatedTitle?: string | undefined
+  }
   & PropsLocale<'question'>

@@ -124,6 +124,8 @@ const kitBase: Omit<QuestionComposerProps, 'matched' | 'useStore' | 'useQuestion
   session: undefined,
   sessionId: SID,
   pendingInteraction: undefined,
+  delegatedSessionId: undefined,
+  delegatedTitle: undefined,
   useSession: selector => selector(sessionState),
   useSessions: selector => selector(sessionList),
   usePanelInfo,

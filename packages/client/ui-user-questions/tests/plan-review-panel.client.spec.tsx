@@ -119,6 +119,8 @@ const kit: Omit<QuestionComposerProps, 'matched'> = {
   sessionId: SID,
   session: undefined,
   pendingInteraction: undefined,
+  delegatedSessionId: undefined,
+  delegatedTitle: undefined,
   useSession: selector => selector(sessionState),
   useSessions: selector => selector(sessionList),
   usePanelInfo, useResource,

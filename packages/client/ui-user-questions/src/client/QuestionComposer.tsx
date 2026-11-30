@@ -11,6 +11,7 @@ import {
 import { planReviewOf, type QuestionAnswer, type QuestionCardSnapshot, type QuestionComposerProps } from './contract/slots.ts'
 import type { PendingQuestion } from './contract/slots.ts'
 import type { QuestionDraftAnswer, QuestionDraftProgress } from './draft-store.ts'
+import { seatAttribution } from './delegated.ts'
 import { PlanReviewPanel } from './PlanReviewPanel.tsx'
 import css from './QuestionComposer.module.css'
 
@@ -153,24 +154,36 @@ function AnswerField(props: AnswerFieldProps) {
 export function QuestionComposer(props: QuestionComposerProps) {
   const question = props.matched
   const review = useMemo(() => planReviewOf(question.questions), [question])
+  const delegatedName = seatAttribution(question, props.sessionId, props.delegatedTitle)
   return review === undefined
     ? (
       <QuestionFlow
         key={question.key}
         pending={question}
+        delegatedName={delegatedName}
         t={props.t}
         useStore={props.useStore}
         useQuestionCard={props.useQuestionCard}
         actions={props.actions}
       />
     )
-    : <PlanReviewPanel key={question.key} pending={question} review={review} t={props.t} renderSlot={props.renderSlot} />
+    : (
+      <PlanReviewPanel
+        key={question.key}
+        pending={question}
+        review={review}
+        delegatedName={delegatedName}
+        t={props.t}
+        renderSlot={props.renderSlot}
+      />
+    )
 }
 
 type QuestionFlowProps =
-  { pending: PendingQuestion } & Pick<QuestionComposerProps, 't' | 'useStore' | 'useQuestionCard' | 'actions'>
+  { pending: PendingQuestion; delegatedName?: string | undefined }
+  & Pick<QuestionComposerProps, 't' | 'useStore' | 'useQuestionCard' | 'actions'>
 
-function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: QuestionFlowProps) {
+function QuestionFlow({ pending, delegatedName, t, useStore, useQuestionCard, actions }: QuestionFlowProps) {
   const descriptionIdPrefix = useId()
   const questions = pending.questions
   // A read-only card built from a settled call's transcript: the same panel
@@ -478,6 +491,11 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
             </div>
           )}
           <div className={css.headerActions}>
+            {/* A request delegated from a subagent names who asked, so it cannot
+                be mistaken for this Session's own question. */}
+            {delegatedName !== undefined && (
+              <span className={css.waitStatus}>{t('delegated.attribution', { name: delegatedName })}</span>
+            )}
             {countdown !== undefined && card.waitState !== 'waiting' && card.waitState !== 'editing' && card.waitState !== 'continued' && (
               <span className={css.waitStatus}>
                 {t(countdown.running ? 'wait.countdown' : 'wait.paused', {

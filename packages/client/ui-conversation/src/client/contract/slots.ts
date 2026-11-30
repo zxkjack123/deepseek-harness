@@ -629,6 +629,17 @@ export interface ComposerChainProps {
   session: SessionSnapshot | undefined
   /** Effective business-owned interaction awaiting the user in this Session. */
   pendingInteraction: SessionPendingInteraction | undefined
+  /**
+   * Delegated descendant holding a pending interaction, when this Session has
+   * none of its own. A subagent owns no Conversation, so the seat that
+   * delegated it is the only surface that can offer the request.
+   */
+  delegatedSessionId: SessionId | undefined
+  /**
+   * Human-facing name of {@link delegatedSessionId}, for the card to name the
+   * subagent that asked. Absent whenever no descendant holds the seat.
+   */
+  delegatedTitle: string | undefined
 }
 
 /** Conversation state exposed to scroll-body frame layers. */

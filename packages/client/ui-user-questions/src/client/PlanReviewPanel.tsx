@@ -7,7 +7,8 @@ import css from './PlanReviewPanel.module.css'
 
 /** The panel's own props: the question domain face, the narrowed review, and the locale seat. */
 export type PlanReviewPanelProps =
-  { pending: PendingQuestion; review: PlanReview } & Pick<QuestionComposerProps, 't' | 'renderSlot'>
+  { pending: PendingQuestion; review: PlanReview; delegatedName?: string | undefined }
+  & Pick<QuestionComposerProps, 't' | 'renderSlot'>
 
 /**
  * Optional-prop spread for a decision button's tooltip: `title` is optional on
@@ -26,7 +27,7 @@ function tooltip(description: string | undefined): { title?: string } {
  * @param props - the question domain face, the narrowed plan review, and `t`.
  * @returns The plan-review takeover for this request.
  */
-export function PlanReviewPanel({ pending, review, t, renderSlot }: PlanReviewPanelProps) {
+export function PlanReviewPanel({ pending, review, delegatedName, t, renderSlot }: PlanReviewPanelProps) {
   // Foreground decisions wait for the resolved frame; accepted Remote decisions
   // hide the panel. A failed send re-enables the buttons and shows the error.
   const [busy, setBusy] = useState(false)
@@ -60,6 +61,9 @@ export function PlanReviewPanel({ pending, review, t, renderSlot }: PlanReviewPa
         <div className={css.strip}>
           <StateDot state={busy ? 'ongoing' : 'warning'} />
           {t('plan.header')}
+          {delegatedName !== undefined && (
+            <span className={css.attribution}>{t('delegated.attribution', { name: delegatedName })}</span>
+          )}
           <div className={css.previewActions}>
             {renderSlot('conversation.plan-review.actions', { review, requestKey: pending.key })}
           </div>
