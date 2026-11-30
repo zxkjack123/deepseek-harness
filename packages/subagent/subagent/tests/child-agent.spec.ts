@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import { resolveChildAgentOptions, resolveChildDepth } from '../src/child-agent.ts'
+import {
+  delegationScopeStatement, resolveChildAgentOptions, resolveChildDepth,
+} from '../src/child-agent.ts'
 
 function parentAgent(): Agent {
   const id = SessionId('parent')
@@ -99,5 +101,27 @@ describe('delegation depth limits', () => {
     const parent = parentAgent()
     parent.options.subagentDepth = Number.MAX_SAFE_INTEGER
     expect(() => resolveChildDepth(parent, undefined)).toThrow('subagent child depth exceeds the safe-integer range')
+  })
+})
+
+describe('delegation-scope statement', () => {
+  it('promises the inherited prompt when approval may ask', () => {
+    expect(delegationScopeStatement('ask')).toContain(
+      'operations that require approval are asked through the same answerers your parent uses',
+    )
+    expect(delegationScopeStatement('ask')).not.toContain('rejected automatically')
+  })
+
+  it.each([['never'], [undefined]] as const)('keeps the deterministic rejection for %s', (policy) => {
+    expect(delegationScopeStatement(policy)).toContain('operations that require approval are rejected automatically')
+    expect(delegationScopeStatement(policy)).not.toContain('asked through the same answerers')
+  })
+
+  it('keeps the widening and reporting sentences identical across policies', () => {
+    const strip = (statement: string): string => statement.replace(
+      /operations that require approval are (?:asked through .*?none answers|rejected automatically)\. /su,
+      '',
+    )
+    expect(strip(delegationScopeStatement('ask'))).toBe(strip(delegationScopeStatement('never')))
   })
 })

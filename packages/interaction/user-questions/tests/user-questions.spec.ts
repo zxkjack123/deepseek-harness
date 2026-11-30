@@ -55,7 +55,9 @@ describe('UserQuestionService', () => {
     const result = await ctx.userQuestions.ask({ questions })
 
     expect(result).toEqual({ answers: [{ id: 'confirm', selected: ['yes'] }] })
-    expect(p.seen).toEqual([{ questions }])
+    // The answerer also receives the request-scoped withdrawal signal (see
+    // 'withdraws the request-scoped signal once an answerer decides').
+    expect(p.seen).toEqual([{ questions, signal: expect.any(AbortSignal) }])
   })
 
   it('rejects ask requests when no provider is registered', async () => {
@@ -94,6 +96,57 @@ describe('UserQuestionService', () => {
       questions: [{ id: 'confirm', question: 'Proceed?', options: [{ label: 'second' }] }],
     })).resolves.toEqual({ answers: [{ id: 'confirm', selected: ['second'] }] })
     expect(delegated).toHaveBeenCalledOnce()
+  })
+
+  it('withdraws the request-scoped signal once an answerer decides', async () => {
+    const ctx = new Context()
+    await ctx.plugin(UserQuestionService)
+    // An in-process panel learns withdrawal only through this signal; a forwarded
+    // Client card resolving the same request must release it.
+    const seen: AskUserQuestionRequest[] = []
+    registerAnswerer(ctx, {
+      async ask(request) {
+        seen.push(request)
+        return { answers: request.questions.map(question => ({ id: question.id, selected: ['approved'] })) }
+      },
+    })
+
+    await expect(ctx.userQuestions.ask({
+      questions: [{ id: 'confirm', question: 'Proceed?' }],
+    })).resolves.toEqual({ answers: [{ id: 'confirm', selected: ['approved'] }] })
+
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.signal?.aborted).toBe(true)
+    expect(seen[0]?.signal?.reason).toMatchObject({ message: 'user-question request settled' })
+  })
+
+  it('composes the caller signal with the request-scoped one', async () => {
+    const ctx = new Context()
+    await ctx.plugin(UserQuestionService)
+    const seen: AskUserQuestionRequest[] = []
+    const pending = Promise.withResolvers<AskUserQuestionAnswer>()
+    registerAnswerer(ctx, {
+      ask(request) {
+        seen.push(request)
+        return pending.promise
+      },
+    })
+    const controller = new AbortController()
+
+    const answer = ctx.userQuestions.ask({
+      questions: [{ id: 'confirm', question: 'Proceed?' }],
+      signal: controller.signal,
+    })
+    // The answerer sees a different signal than the caller's: caller cancellation
+    // still reaches it through the composition.
+    expect(seen[0]?.signal).toBeDefined()
+    expect(seen[0]?.signal).not.toBe(controller.signal)
+    expect(seen[0]?.signal?.aborted).toBe(false)
+
+    controller.abort(new DOMException('This operation was aborted', 'AbortError'))
+    expect(seen[0]?.signal?.aborted).toBe(true)
+    pending.resolve({ answers: [{ id: 'confirm', selected: ['approved'] }] })
+    await expect(answer).resolves.toEqual({ answers: [{ id: 'confirm', selected: ['approved'] }] })
   })
 
   it('fails before reaching the provider when the signal is already aborted', async () => {
@@ -200,12 +253,12 @@ describe('UserQuestionService', () => {
     expect(p.ask).not.toHaveBeenCalled()
   })
 
-  it('rejects a live subagent before reaching the provider', async () => {
+  it('asks for a live subagent through the same answerer as a root', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(UserQuestionService)
-    const p = { ask: vi.fn(async () => ({ answers: [] })) }
+    const p = provider('yes')
     registerAnswerer(ctx, p)
     const root = stubAgent('root', 0)
     const child = stubAgent('child', 0, 'subagent')
@@ -213,13 +266,32 @@ describe('UserQuestionService', () => {
     ctx.agents.enter(child)
 
     await expect(ctx.userQuestions.ask({
-      questions: [{ id: 'confirm', question: 'Proceed?' }],
+      questions: [{ id: 'confirm', question: 'Proceed?', options: [{ label: 'yes' }] }],
       agent: child,
-    })).rejects.toMatchObject({
-      name: 'UserQuestionError',
-      code: 'DELEGATED_CALLER',
-      message: "human interaction is unavailable while the calling agent is owned by another live agent; include the unresolved question or decision in the child agent's final result",
-    })
+    })).resolves.toEqual({ answers: [{ id: 'confirm', selected: ['yes'] }] })
+    // The answerer sees the child as the request owner, so a scoped UI surface
+    // binds the card to the child's session rather than to the parent's.
+    expect(p.seen).toHaveLength(1)
+    expect(p.seen[0]?.agent).toBe(child)
+  })
+
+  it('withholds human interaction from a subagent no live registry attests', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(UserQuestionService)
+    const p = { ask: vi.fn(async () => ({ answers: [] })) }
+    registerAnswerer(ctx, p)
+    const root = stubAgent('root', 0)
+    ctx.agents.enter(root)
+
+    // The subagent-origin gate is gone, and the live-instance gate that keeps a
+    // dead caller from dispatching a question is not: the rejection names the
+    // registry, never the delegation policy.
+    await expect(ctx.userQuestions.ask({
+      questions: [{ id: 'confirm', question: 'Proceed?' }],
+      agent: stubAgent('dead-child', 0, 'subagent'),
+    })).rejects.toMatchObject({ name: 'UserQuestionError', code: 'CALLER_NOT_LIVE' })
     expect(p.ask).not.toHaveBeenCalled()
   })
 

@@ -214,9 +214,17 @@ The guidance remains in the child's retained task history. It does not change th
 
 #### What the model sees
 
-Every in-process child's runtime-context snapshot carries the `subagent:delegation` statement below, after the sandbox-policy and approval-policy sentences.
+Every in-process child's runtime-context snapshot carries the `subagent:delegation` statement below, after the sandbox-policy and approval-policy sentences. Its approval sentence follows the child's effective approval policy, read at each assembly: an `'ask'` child is told its request reaches the same answerers its parent uses, so it asks instead of assuming rejection; a `'never'` child, or one in a deployment without the approval capability, is told the request is rejected automatically.
 
 ##### The delegation-scope statement
+
+`'ask'`:
+
+```markdown
+You are a delegated subagent: your permission scope was fixed when you were started and cannot be widened from inside this session — operations that require approval are asked through the same answerers your parent uses — the request waits for a human decision and fails closed when none answers. When the job needs access beyond that scope, do not retry the denied operation; state the limitation in your reply so the delegating agent can handle it.
+```
+
+`'never'` or no approval capability:
 
 ```markdown
 You are a delegated subagent: your permission scope was fixed when you were started and cannot be widened from inside this session — operations that require approval are rejected automatically. When the job needs access beyond that scope, do not retry the denied operation; state the limitation in your reply so the delegating agent can handle it.
@@ -228,7 +236,7 @@ One fixed statement in each child's runtime-context snapshot; none in the parent
 
 #### KV Cache effect
 
-Prefix-stable within a child: the statement never changes during the child's lifetime, so it is written once into the first runtime-context snapshot. Parent-side, no direct invalidation; the named tool consumers own any request-prefix changes.
+Prefix-stable within a child while its approval policy does not switch: the statement is written once into the first runtime-context snapshot and rewritten only by a policy switch, which the approval package already reports to the model. Parent-side, no direct invalidation; the named tool consumers own any request-prefix changes.
 
 ## Known Limitations and Deferred Work
 

@@ -214,9 +214,17 @@ Your final answer is delivered automatically if your parent is still online. Inc
 
 #### 模型看到什么
 
-每个进程内子 agent 的运行时上下文快照都携带下方的 `subagent:delegation` 声明，位于沙箱策略与审批策略语句之后。
+每个进程内子 agent 的运行时上下文快照都携带下方的 `subagent:delegation` 声明，位于沙箱策略与审批策略语句之后。其中的审批那句话随子级的实际审批策略变化，每次组装时重新读取：`'ask'` 子级被告知它的请求会送到父级所用的同一批应答方，因此应当去申请而不是预设被拒；`'never'` 子级、或部署里没有审批能力的子级，被告知请求会被自动拒绝。
 
 ##### 委派范围声明
+
+`'ask'`：
+
+```markdown
+You are a delegated subagent: your permission scope was fixed when you were started and cannot be widened from inside this session — operations that require approval are asked through the same answerers your parent uses — the request waits for a human decision and fails closed when none answers. When the job needs access beyond that scope, do not retry the denied operation; state the limitation in your reply so the delegating agent can handle it.
+```
+
+`'never'` 或无审批能力：
 
 ```markdown
 You are a delegated subagent: your permission scope was fixed when you were started and cannot be widened from inside this session — operations that require approval are rejected automatically. When the job needs access beyond that scope, do not retry the denied operation; state the limitation in your reply so the delegating agent can handle it.
@@ -228,7 +236,7 @@ You are a delegated subagent: your permission scope was fixed when you were star
 
 #### KV Cache 影响
 
-子级内部前缀稳定：该声明在子 agent 生命周期内绝不变化，因此只写入第一份运行时上下文快照一次。父级侧不会直接使缓存失效；具名工具消费方共同负责请求前缀的任何变化。
+子级内部前缀稳定：审批策略不切换时该声明不变，因此只写入第一份运行时上下文快照一次；只有策略切换会重写它，而这种切换审批包本来就会告知模型。父级侧不会直接使缓存失效；具名工具消费方共同负责请求前缀的任何变化。
 
 ## 已知限制与延期工作
 

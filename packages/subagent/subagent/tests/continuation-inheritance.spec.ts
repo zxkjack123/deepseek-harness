@@ -1,10 +1,10 @@
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 /**
  * Continuable-child delegation policy: a fresh continuable start seeds the
- * parent's Auto identity, explicit sandbox override, and the pinned
- * `approval/policy: never` onto the child's own log, and a cold
- * resume replays that persisted snapshot instead of re-capturing the parent
- * (the one-shot `subagent-inprocess/tests/inheritance.spec.ts` counterpart).
+ * parent's Auto identity, explicit sandbox override, and the parent's effective
+ * approval policy onto the child's own log, and a cold resume replays that
+ * persisted snapshot instead of re-capturing the parent (the one-shot
+ * `subagent-inprocess/tests/inheritance.spec.ts` counterpart).
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -108,7 +108,7 @@ describe('continuable policy inheritance', () => {
         || event.type === 'permission/preset',
       )).toMatchObject([
         { type: 'sandbox/mode', data: { mode: 'danger-full-access', source: 'delegation' } },
-        { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
+        { type: 'approval/policy', data: { policy: 'ask', source: 'delegation' } },
         { type: 'permission/preset', data: { preset } },
       ])
       expect(current).toHaveBeenCalledExactlyOnceWith(parent.session)
@@ -156,10 +156,10 @@ describe('continuable policy inheritance', () => {
     ])
   })
 
-  it('seeds the parent sandbox override and pins approval to never', { timeout: 20_000 }, async () => {
+  it('seeds the parent sandbox override and inherited approval policy', { timeout: 20_000 }, async () => {
     const { ctx, parent } = await setup([textResponse('child done')])
     setSandboxMode(parent.session, 'danger-full-access')
-    // No parent approval override: the child pin must not depend on one.
+    // No parent approval override: the child inherits the effective default.
     expect(ctx.approval.overrideOf(parent.session)).toBeUndefined()
     let child: Agent | undefined
     ctx.on('agent/created', ({ agent }) => {
@@ -171,17 +171,17 @@ describe('continuable policy inheritance', () => {
     // already the child's effective policy at inbox acceptance.
     if (child === undefined) throw new Error('expected the continuable child to be created')
     expect(ctx.sandboxPolicy.overrideOf(child.session)).toBe('danger-full-access')
-    expect(ctx.approval.overrideOf(child.session)).toBe('never')
+    expect(ctx.approval.overrideOf(child.session)).toBe('ask')
 
     await waitNoActivation(ctx, started.childId)
     const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
     expect(policyEvents(loaded.events)).toMatchObject([
       { type: 'sandbox/mode', data: { mode: 'danger-full-access', source: 'delegation' } },
-      { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
+      { type: 'approval/policy', data: { policy: 'ask', source: 'delegation' } },
     ])
     // Durable: a reload folds the same effective policy.
     expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('danger-full-access')
-    expect(foldedApprovalPolicy(ctx, started.childId, loaded.events)).toBe('never')
+    expect(foldedApprovalPolicy(ctx, started.childId, loaded.events)).toBe('ask')
     expect(ctx.approval.overrideOf(parent.session)).toBeUndefined()
     const runtimeContext = loaded.events.find(
       (event): event is SessionEvent<'user/message'> => event.type === 'user/message'
@@ -209,7 +209,7 @@ describe('continuable policy inheritance', () => {
     expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('read-only')
   })
 
-  it('leaves an unswitched sandbox on the deployment default while still pinning approval', { timeout: 20_000 }, async () => {
+  it('leaves an unswitched sandbox on the deployment default while inheriting approval', { timeout: 20_000 }, async () => {
     const { ctx, parent } = await setup([textResponse('child done')])
 
     const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
@@ -217,12 +217,12 @@ describe('continuable policy inheritance', () => {
 
     const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
     expect(policyEvents(loaded.events)).toMatchObject([
-      { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
+      { type: 'approval/policy', data: { policy: 'ask', source: 'delegation' } },
     ])
     expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBeNull()
   })
 
-  it('pins approval after the fork prefix of an unswitched fork child', { timeout: 20_000 }, async () => {
+  it('inherits approval after the fork prefix of an unswitched fork child', { timeout: 20_000 }, async () => {
     const { ctx, parent } = await setup([textResponse('parent turn'), textResponse('forked child')])
     parent.followup(createUserMessage({
       content: [{ type: 'text', text: 'parent work' }],
@@ -236,7 +236,7 @@ describe('continuable policy inheritance', () => {
     const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
     expect(loaded.inheritedEventCount).toBeGreaterThan(0)
     expect(policyEvents(loaded.events)).toMatchObject([
-      { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
+      { type: 'approval/policy', data: { policy: 'ask', source: 'delegation' } },
     ])
     expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBeNull()
   })
@@ -280,9 +280,9 @@ describe('continuable policy inheritance', () => {
       { data: { mode: 'read-only', source: 'delegation' } },
     ])
     expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('read-only')
-    // The approval pin is seeded once at creation, never re-appended on resume.
+    // The approval policy is seeded once at creation, never re-appended on resume.
     expect(loaded.events.filter(event => event.type === 'approval/policy')).toMatchObject([
-      { data: { policy: 'never', source: 'delegation' } },
+      { data: { policy: 'ask', source: 'delegation' } },
     ])
   })
 

@@ -416,22 +416,37 @@ describe('ask_user_question tool', () => {
   it('passes the tool abort signal to the user-questions request', async () => {
     const ctx = await setup()
     const seen: AskUserQuestionRequest[] = []
+    const controller = new AbortController()
+    const toolAbort = new Error('tool aborted')
+    // The dispatched signal composes the request lifetime with the tool's own,
+    // so aborting the tool must still withdraw the awaited prompt.
+    let observed: AbortSignal | undefined
     registerQuestionAnswerer(ctx, {
-      async ask(request) {
+      ask(request) {
         seen.push(request)
-        return { answers: [{ id: 'continue', selected: ['ok'] }] }
+        observed = request.signal
+        return new Promise((_resolve, reject) => {
+          request.signal?.addEventListener('abort', () => { reject(request.signal?.reason) }, { once: true })
+        })
       },
     })
-    const controller = new AbortController()
 
-    await executeToolFixture(ctx, {
+    const running = executeToolFixture(ctx, {
       callId: ToolCallId('ask-2'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
       signal: controller.signal,
     })
-
-    expect(seen[0]?.signal).toBe(controller.signal)
+    await vi.waitFor(() => { expect(seen).toHaveLength(1) })
+    expect(observed?.aborted).toBe(false)
+    controller.abort(toolAbort)
+    expect(observed?.aborted).toBe(true)
+    expect(observed?.reason).toBe(toolAbort)
+    // The tool reports the withdrawal instead of throwing it out of the call.
+    expect(await running).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: 'Error: ask_user_question was aborted before the user answered' }],
+    })
   })
 
   it('passes optional header and a resumed runtime root through to the user-questions request', async () => {
@@ -629,7 +644,7 @@ describe('ask_user_question tool', () => {
     })
   })
 
-  it('rejects a live subagent with a structured DELEGATED_CALLER error', async () => {
+  it('asks for a live subagent and returns the answer to the child tool call', async () => {
     const ctx = await setup()
     const seen: AskUserQuestionRequest[] = []
     registerQuestionAnswerer(ctx, {
@@ -647,19 +662,19 @@ describe('ask_user_question tool', () => {
       signal: testToolSignal,
       callId: ToolCallId('ask-delegated'),
       name: 'ask_user_question',
-      arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
+      arguments: {
+        questions: [{ id: 'continue', question: 'Continue?', options: [{ label: 'ok' }] }],
+        timeout: -1,
+      },
       agent: child,
     })
 
-    expect(result).toMatchObject({
-      isError: true,
-      error: { info: { name: 'UserQuestionError', code: 'DELEGATED_CALLER' } },
-      content: [{
-        type: 'text',
-        text: "Error: human interaction is unavailable while the calling agent is owned by another live agent; include the unresolved question or decision in the child agent's final result",
-      }],
-    })
-    expect(seen).toHaveLength(0)
+    expect(result.isError).toBe(false)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.agent).toBe(child)
+    if (result.isError) throw new Error('expected a resolved subagent question')
+    expect(JSON.parse(result.content[0]?.type === 'text' ? result.content[0].text : 'null'))
+      .toEqual({ answers: [{ id: 'continue', selected: ['ok'] }] })
   })
 
   it('returns a structured error for empty question batches', async () => {

@@ -141,12 +141,6 @@ export class UserQuestionService extends TypertRemoteService {
         'human interaction requires the exact live calling agent when an agent is supplied',
         'CALLER_NOT_LIVE')
     }
-    if (agent.session.header.origin === 'subagent') {
-      throw new UserQuestionError(
-        'human interaction is unavailable while the calling agent is owned by another live agent; '
-        + "include the unresolved question or decision in the child agent's final result",
-        'DELEGATED_CALLER')
-    }
   }
 
   private continued(agent: Agent): readonly PendingUserQuestion[] {
@@ -276,17 +270,16 @@ export class UserQuestionService extends TypertRemoteService {
   /**
    * Ask the scoped answerer waterfall and wait for the user's answer.
    *
-   * When a caller supplies an agent, human interaction is valid only for the
-   * exact live instance of an ordinary Session. Explicit subagent origin
-   * rejects delegated callers; historical ordinary forks may retain parent
-   * metadata and still ask normally.
+   * When a caller supplies an agent, human interaction is valid for the exact
+   * live instance of any Session, ordinary or delegated: a delegated caller's
+   * question reaches the same answerers its parent uses, and the request carries
+   * the caller so a scoped answerer binds the answer to the calling Session.
    *
    * @param request Questions, owner agent, and abort signal.
    * @returns The answer chosen or typed by the human.
    * @throws {UserQuestionError} code `ASK_ABORTED` when the supplied signal
-   *   is already or becomes aborted, `CALLER_NOT_LIVE` when a supplied agent
-   *   is not the registry's exact live instance, or `DELEGATED_CALLER` when
-   *   that live agent has subagent origin.
+   *   is already or becomes aborted, or `CALLER_NOT_LIVE` when a supplied agent
+   *   is not the registry's exact live instance.
    */
   async ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer> {
     if (request.signal?.aborted) {
@@ -341,13 +334,23 @@ export class UserQuestionService extends TypertRemoteService {
       'no user-questions answerer accepted the request',
       'NO_PROVIDER',
     ))
+    // One lifetime per request: an answerer that learns withdrawal only through
+    // its signal (an in-process panel racing a forwarded Client card) releases
+    // its prompt once another answerer decides or the caller goes away.
+    const lifetime = new AbortController()
+    const dispatched: AskUserQuestionRequest = {
+      ...request,
+      signal: request.signal === undefined
+        ? lifetime.signal
+        : AbortSignal.any([request.signal, lifetime.signal]),
+    }
     try {
       return await (agent === undefined
-        ? this.ctx.waterfall('user-questions/request', request, noAnswerer)
+        ? this.ctx.waterfall('user-questions/request', dispatched, noAnswerer)
         : this.ctx.waterfall(
           scopeTarget(agent, agent),
           'user-questions/request',
-          { ...request, agent },
+          { ...dispatched, agent },
           noAnswerer,
         ))
     } catch (error) {
@@ -357,6 +360,9 @@ export class UserQuestionService extends TypertRemoteService {
         throw abortedQuestion(error)
       }
       throw restored
+    } finally {
+      // The structured reason keeps a late withdrawal distinct from caller cancellation.
+      lifetime.abort(new Error('user-question request settled'))
     }
   }
 }

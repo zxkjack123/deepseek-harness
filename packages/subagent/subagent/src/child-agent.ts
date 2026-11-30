@@ -17,7 +17,7 @@ import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
 // opportunistically (the documented `ctx.get` pattern), never as a hard dep —
 // and merge the inherited permission session-event payloads.
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import type {} from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 // Type-only: make `ctx.get('agentPresets')` resolve to the preset roster when
 // composed — a child inherits its parent's composition opportunistically (the
@@ -164,15 +164,35 @@ export interface ChildComposition {
 }
 
 /**
+ * Approval half of the delegation-scope statement, by the child's effective
+ * approval policy. `'ask'` promises the inherited prompt, because the child's
+ * request is answered by the same answerers its parent uses; `'never'` and a
+ * deployment without the approval capability keep the deterministic rejection.
+ * @param policy - the child's effective policy, or `undefined` without the capability.
+ * @returns the sentence describing what happens to an approval request.
+ */
+export function delegationApprovalSentence(policy: ApprovalPolicy | undefined): string {
+  return policy === 'ask'
+    ? 'operations that require approval are asked through the same answerers your parent uses — '
+      + 'the request waits for a human decision and fails closed when none answers. '
+    : 'operations that require approval are rejected automatically. '
+}
+
+/**
  * Model-facing delegation-scope statement for every in-process child. A
  * runtime-context contribution rather than a system-prompt section, so the
- * deployment's system prompt stays uniform across parents and children.
+ * deployment's system prompt stays uniform across parents and children; the
+ * approval sentence follows the child's own policy at each assembly.
+ * @param policy - the child's effective approval policy, or `undefined` without the capability.
+ * @returns the statement contributed as the `subagent:delegation` runtime context.
  */
-export const SUBAGENT_DELEGATION_CONTEXT
-  = 'You are a delegated subagent: your permission scope was fixed when you were started and cannot be '
-    + 'widened from inside this session — operations that require approval are rejected automatically. '
+export function delegationScopeStatement(policy: ApprovalPolicy | undefined): string {
+  return 'You are a delegated subagent: your permission scope was fixed when you were started and cannot be '
+    + 'widened from inside this session — '
+    + delegationApprovalSentence(policy)
     + 'When the task needs access beyond that scope, do not retry the denied operation; state the '
     + 'limitation in your reply so the delegating agent can handle it.'
+}
 
 /**
  * Compose a child before publication and restore historical descriptor overrides.
@@ -206,7 +226,11 @@ function applyChildOverrides(childCtx: Context, composition: ChildComposition): 
   childCtx.systemPrompt.context({
     name: 'subagent:delegation',
     order: childCtx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
-    text: SUBAGENT_DELEGATION_CONTEXT,
+    // Read at each assembly: a runtime policy switch on the child reaches the
+    // statement without rewriting the cached prefix of the other contexts.
+    text: ({ agent }) => delegationScopeStatement(
+      agent === undefined ? undefined : childCtx.get('approval')?.policyOf(agent.session),
+    ),
   })
   if (composition.persona !== undefined) {
     childCtx.systemPrompt.section({
@@ -222,17 +246,18 @@ function applyChildOverrides(childCtx: Context, composition: ChildComposition): 
 export interface DelegatedPolicyOverrides {
   /**
    * The parent's current preset identity when it runs in Auto or Full access;
-   * the child keeps it under the pinned `never` approval policy.
+   * the child keeps it under the approval policy inherited below.
    */
   readonly permissionPreset: 'auto' | 'danger-full-access' | undefined
   /** The parent session's explicit sandbox-mode override, or `undefined` without one. */
   readonly sandboxMode: SandboxMode | undefined
   /**
-   * `'never'` whenever the approval capability is composed, `undefined`
-   * otherwise: a delegated child acts only within the sandbox scope fixed at
-   * delegation, so its asks are rejected deterministically.
+   * The parent session's effective policy (`'ask'` or `'never'`) whenever the
+   * approval capability is composed, `undefined` otherwise. A delegated child
+   * asks the same answerers its parent does; `undefined` means the parent has
+   * no approval surface either, so the child has none to inherit.
    */
-  readonly approvalPolicy: 'never' | undefined
+  readonly approvalPolicy: ApprovalPolicy | undefined
 }
 
 /**
@@ -241,17 +266,23 @@ export interface DelegatedPolicyOverrides {
  * parent's future, not to this child. Auto and Full access identities are
  * inherited only through the in-process DSH path so either can replace a stale
  * same-bundle fork value. Only the parent session's explicit sandbox override
- * is captured — never deployment defaults or one-shot grants — and the approval
- * policy is pinned to `'never'` regardless of the parent's own policy.
+ * is captured — never deployment defaults or one-shot grants.
+ *
+ * The approval policy is inherited outright: a child's approval request is the
+ * same request its parent would make, answered by the same human answerers, so
+ * a child under an `'ask'` parent asks rather than being rejected outright.
+ * This mirrors the 2026-11-30 user ruling that delegated questions and
+ * approvals both reach a human; it is the intended semantics, not a loosening.
  * @param parent - the delegating parent agent.
- * @returns the sandbox override (or `undefined` without one) and the approval pin.
+ * @returns the sandbox override (or `undefined` without one) and the inherited approval policy.
  */
 export function captureDelegatedPolicyOverrides(parent: Agent): DelegatedPolicyOverrides {
+  const approval = parent.ctx.get('approval')
   const preset = parent.ctx.get('permissionPresets')?.current(parent.session)
   return {
     permissionPreset: preset === 'auto' || preset === 'danger-full-access' ? preset : undefined,
     sandboxMode: parent.ctx.get('sandboxPolicy')?.overrideOf(parent.session),
-    approvalPolicy: parent.ctx.get('approval') === undefined ? undefined : 'never',
+    approvalPolicy: approval?.policyOf(parent.session),
   }
 }
 

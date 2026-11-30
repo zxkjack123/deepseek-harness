@@ -1,7 +1,8 @@
 /**
  * Delegation policy through child session events appended before publication:
- * the parent's Auto identity and sandbox override plus the pinned
- * `approval/policy: never`.
+ * the parent's Auto identity and sandbox override plus the parent's effective
+ * approval policy, so a delegated child's approval request reaches the same
+ * human answerers its parent uses.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -15,11 +16,11 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import SandboxPolicyService, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
-import ApprovalService from '@deepseek-ai/dsh-user-approval'
+import ApprovalService, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import SubagentRuntime from '@deepseek-ai/dsh-subagent'
+import SubagentRuntime, { captureDelegatedPolicyOverrides } from '@deepseek-ai/dsh-subagent'
 import { mountLocalActivations, startPreparedActivation } from './local-activation.ts'
 
 type Script = ConstructorParameters<typeof MockAdapter>[0]
@@ -93,7 +94,7 @@ describe('in-process policy inheritance', () => {
         const child = run.localAgent
         expect(child.session.snapshotEvents().slice(1, 4)).toMatchObject([
           { type: 'sandbox/mode', seq: 1, data: { mode: 'danger-full-access', source: 'delegation' } },
-          { type: 'approval/policy', seq: 2, data: { policy: 'never', source: 'delegation' } },
+          { type: 'approval/policy', seq: 2, data: { policy: 'ask', source: 'delegation' } },
           { type: 'permission/preset', seq: 3, data: { preset } },
         ])
       } finally {
@@ -132,12 +133,13 @@ describe('in-process policy inheritance', () => {
     }
   })
 
-  it('records the parent sandbox override and the approval pin before publishing a spawn child', async () => {
+  it('records the parent sandbox override and approval policy before publishing a spawn child', async () => {
     const script: Script = []
     const { ctx, parent } = await setupWalled(script)
     const blocked = join(workspace, 'spawn-blocked.txt')
     setSandboxMode(parent.session, 'read-only')
-    // No parent approval override: the child pin must not depend on one.
+    // No parent approval override: the child inherits the effective default,
+    // not the override, so delegation must not depend on one being logged.
     expect(ctx.approval.overrideOf(parent.session)).toBeUndefined()
     const parentLogLength = parent.session.snapshotEvents().length
     script.push(
@@ -155,13 +157,13 @@ describe('in-process policy inheritance', () => {
       expect(result.stopReason).toBe('completed')
       expect(child.session.snapshotEvents().slice(1, 3)).toMatchObject([
         { type: 'sandbox/mode', seq: 1, data: { mode: 'read-only', source: 'delegation' } },
-        { type: 'approval/policy', seq: 2, data: { policy: 'never', source: 'delegation' } },
+        { type: 'approval/policy', seq: 2, data: { policy: 'ask', source: 'delegation' } },
       ])
       expect(child.session.firstLiveSeq).toBe(0)
       expect(child.session.header.isSeeded).toBe(false)
       expect(child.session.inheritedEventCount).toBe(0)
       expect(ctx.sandboxPolicy.overrideOf(child.session)).toBe('read-only')
-      expect(ctx.approval.overrideOf(child.session)).toBe('never')
+      expect(ctx.approval.overrideOf(child.session)).toBe('ask')
       const request = child.session.snapshotEvents().find(
         (event): event is SessionEvent<'request/header'> => event.type === 'request/header',
       )
@@ -182,7 +184,9 @@ describe('in-process policy inheritance', () => {
         .map(block => block.text)
         .join('\n')
       expect(contextText).toContain('Current DSH file policy: read-only')
-      expect(contextText).toContain('Approval prompts are disabled')
+      // The child's own inherited policy decides the sentence, so an 'ask'
+      // parent produces the enabled form rather than a delegation-wide pin.
+      expect(contextText).toContain('Approval prompts are enabled')
       // The statement rides runtime context; the system node (surface node 0) stays uniform.
       expect(contextText).toContain('You are a delegated subagent')
       const systemHead = child.session.deriveMessages()[0]
@@ -192,7 +196,7 @@ describe('in-process policy inheritance', () => {
         .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
         .map(block => block.text)
         .join('\n')
-      expect(systemText).not.toContain('Approval prompts are disabled')
+      expect(systemText).not.toContain('Approval prompts are enabled')
       expect(systemText).not.toContain('You are a delegated subagent')
       expect(parent.session.snapshotEvents().filter(event => event.type !== 'subagent/catalog')).toHaveLength(parentLogLength)
     } finally {
@@ -253,7 +257,7 @@ describe('in-process policy inheritance', () => {
     }
   })
 
-  it('leaves an unswitched sandbox on the deployment default while still pinning approval', async () => {
+  it('leaves an unswitched sandbox on the deployment default while inheriting approval', async () => {
     const script: Script = []
     const { parent } = await setupWalled(script)
     const allowed = join(workspace, 'default-allowed.txt')
@@ -269,7 +273,7 @@ describe('in-process policy inheritance', () => {
       expect(await readFile(allowed, 'utf8')).toBe('fine')
       expect(child.session.snapshotEvents().some(event => event.type === 'sandbox/mode')).toBe(false)
       expect(child.session.snapshotEvents().filter(event => event.type === 'approval/policy')).toMatchObject([
-        { seq: 1, data: { policy: 'never', source: 'delegation' } },
+        { seq: 1, data: { policy: 'ask', source: 'delegation' } },
       ])
       expect(child.session.firstLiveSeq).toBe(0)
     } finally {
@@ -277,10 +281,13 @@ describe('in-process policy inheritance', () => {
     }
   })
 
-  it('rejects a child escalation deterministically even when an answerer would allow it', async () => {
+  it('refuses a child escalation under a never parent without consulting an answerer', async () => {
     const script: Script = []
     const { ctx, parent } = await setupWalled(script)
-    // A granting answerer proves the pin resolves before any answerer runs.
+    // A 'never' parent inherits 'never', so the child rejects before any
+    // answerer runs — the deterministic stance still holds where the policy
+    // really is 'never'.
+    setApprovalPolicy(parent.session, 'never')
     let consulted = false
     ctx.on('approval/request', () => {
       consulted = true
@@ -317,6 +324,56 @@ describe('in-process policy inheritance', () => {
       expect(decided?.data).toMatchObject({ id: asked?.data.id, outcome: 'rejected' })
     } finally {
       await run.dispose()
+    }
+  })
+})
+
+describe('delegated approval policy', () => {
+  /** A parent stand-in; `ctx` decides what services the capture can read. */
+  function parentAgent(id: string): Agent {
+    const sessionId = SessionId(id)
+    return {
+      id: sessionId,
+      session: Session.create(sessionId, [], {
+        version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 0, isSeeded: false, delegationDepth: 0,
+      }),
+      ctx: new Context(),
+    } as unknown as Agent
+  }
+
+  it('inherits the parent session policy when the parent can approve', async () => {
+    const { ctx, parent } = await setupWalled([textResponse('child done')])
+    expect(captureDelegatedPolicyOverrides(parent).approvalPolicy).toBe('ask')
+    setApprovalPolicy(parent.session, 'never')
+    expect(captureDelegatedPolicyOverrides(parent).approvalPolicy).toBe('never')
+    setApprovalPolicy(parent.session, 'ask')
+    expect(captureDelegatedPolicyOverrides(parent).approvalPolicy).toBe('ask')
+    await ctx.fiber.dispose()
+  })
+
+  it('leaves the policy absent when the parent has no approval capability', () => {
+    // Composition, not policy, decides this: without an approval service there
+    // is nothing to inherit and nothing to log.
+    expect(captureDelegatedPolicyOverrides(parentAgent('no-approval')).approvalPolicy).toBeUndefined()
+  })
+
+  it.each([
+    { policy: 'ask', sentence: 'operations that require approval are asked through the same answerers' },
+    { policy: 'never', sentence: 'operations that require approval are rejected automatically' },
+  ] as const)('states the inherited $policy policy in the child runtime context', async ({ policy, sentence }) => {
+    const { ctx, parent } = await setupWalled([textResponse('child done')])
+    setApprovalPolicy(parent.session, policy)
+    const run = await startPreparedActivation(spawnRequest(parent), {})
+    try {
+      await run.result
+      const delegation = run.localAgent.session.snapshotEvents()
+        .filter((event): event is SessionEvent<'user/message'> => event.type === 'user/message')
+        .flatMap(event => event.data.source.kind === 'runtime-context' ? event.data.source.sections ?? [] : [])
+        .find(section => section.name === 'subagent:delegation')
+      expect(delegation?.text).toContain(sentence)
+    } finally {
+      await run.dispose()
+      await ctx.fiber.dispose()
     }
   })
 })
