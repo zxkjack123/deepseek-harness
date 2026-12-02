@@ -67,6 +67,6 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   { event: 'plugin-market/changed', mode: 'emit' },
   { event: 'settings/document-updated', mode: 'emit' },
   { event: 'schedule/changed', mode: 'emit' },
-  { event: 'user-questions/request', mode: 'waterfall' },
+  { event: 'user-questions/request', mode: 'waterfall', raceWithHost: true },
   { event: 'web/providers-changed', mode: 'emit' },
 ] as const satisfies readonly ApiRemoteForwardedEventEntry[]

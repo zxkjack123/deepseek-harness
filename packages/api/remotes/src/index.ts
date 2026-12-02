@@ -75,7 +75,11 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
           request,
           { value: agent.ctx, subject: agent, agentId: agent.id },
           next,
-          'raceWithHost' in entry ? { hostAbsentValue: entry.hostAbsentValue } : undefined,
+          // `hostAbsentValue` is declared per event, and a row that declares one also
+          // declares its absent value; a row without it has no absent value at all.
+          'raceWithHost' in entry
+            ? { hostAbsentValue: 'hostAbsentValue' in entry ? entry.hostAbsentValue : undefined }
+            : undefined,
         )
       }) as never)
     })

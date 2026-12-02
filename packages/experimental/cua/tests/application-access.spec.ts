@@ -283,10 +283,12 @@ it('reuses one accepted question for duplicate selections', async () => {
   await expect(f.access.run(f.client, handle, signal, async () => 'allowed')).resolves.toBe('allowed')
 })
 
-it('reports delegated approval as a main-task action without granting access', async () => {
+it('asks the same answerer whether the caller is delegated or root', async () => {
   const f = await setup()
-  f.answer.mockRejectedValueOnce(new UserQuestionError('ask_user_question is unavailable', 'DELEGATED_CALLER'))
-  await expect(f.access.select(f.agent, f.client, handle, identity, signal)).rejects.toThrow('APP_APPROVAL_UNAVAILABLE')
+  f.answer.mockResolvedValueOnce({ answers: [{ id: 'cua-app-access', selected: ['Deny'] }] })
+  // A delegated caller now reaches the human instead of being refused locally;
+  // the decision it returns is the one this path already handles.
+  await expect(f.access.select(f.agent, f.client, handle, identity, signal)).rejects.toThrow('APP_ACCESS_DENIED')
   expect(f.grants()).toEqual([])
 })
 

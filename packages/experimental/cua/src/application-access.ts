@@ -170,9 +170,6 @@ export class ApplicationAccess {
             if (!this.lifetime.signal.aborted) await this.decide(agent.id, identity, 'deny')
             throw this.denied(identity)
           }
-          if (error instanceof UserQuestionError && error.code === 'DELEGATED_CALLER') {
-            throw new NativeError('APP_APPROVAL_UNAVAILABLE', 'Application approval is unavailable in delegated tasks; ask the main task to perform this operation')
-          }
           throw error
         }
         signal.throwIfAborted()

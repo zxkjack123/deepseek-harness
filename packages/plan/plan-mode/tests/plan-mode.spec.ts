@@ -896,23 +896,35 @@ describe('exit_plan_mode', () => {
     expect(foldPlanMode(agent.session.snapshotEvents())).toBe(true)
   })
 
-  it('rejects review from a subagent with consumer-neutral guidance', async () => {
+  it('reviews the plan of a subagent through the same answerer as a root', async () => {
     const ctx = await setup()
     await ctx.plugin(UserQuestionService)
-    const ask = vi.fn(async () => ({ answers: [{ id: 'plan-review', selected: ['Approve'] }] }))
-    registerQuestionAnswerer(ctx, { ask })
+    const asked: AskUserQuestionRequest[] = []
+    registerQuestionAnswerer(ctx, {
+      ask: (request) => {
+        asked.push(request)
+        return Promise.resolve({ answers: [{ id: 'plan-review', selected: ['Approve'] }] })
+      },
+    })
     const root = await agentWithSession(ctx, 'review-root')
     const child = await agentWithSession(ctx, 'review-child', { active: true, owner: root })
 
     const result = await callExit(ctx, child)
 
-    expect(result.isError).toBe(true)
-    expect(result.content).toEqual([{
-      type: 'text',
-      text: "Error: human interaction is unavailable while the calling agent is owned by another live agent; include the unresolved question or decision in the child agent's final result",
-    }])
-    expect(ask).not.toHaveBeenCalled()
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected the delegated review to resolve')
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.agent).toBe(child)
+    expect(asked[0]?.questions[0]?.detail).toBe('# The plan\n\ndo things')
+    // The verdict lands on the CHILD's boundary: a delegated review exits the
+    // child's plan mode and never the parent's.
     expect(foldPlanMode(child.session.snapshotEvents())).toBe(true)
+    expect(ctx.planMode.get(child)).toEqual({ active: true, pending: false })
+    await boundary(ctx, child, 'step-start')
+    expect(foldPlanMode(child.session.snapshotEvents())).toBe(false)
+    expect(ctx.planMode.get(child)).toEqual({ active: false })
+    // The parent never entered plan mode, so the delegated review left no trace on it.
+    expect(ctx.planMode.get(root)).toEqual({ active: false })
   })
 
   it('approve: records the boundary-applied switch and confirms (the fold flips at the flush)', async () => {
@@ -1116,9 +1128,26 @@ describe('exit_plan_mode', () => {
   })
 
   it('forwards the execution abort signal to the review question', async () => {
-    const { ctx, agent, asked } = await setupWithReview({ selected: ['Approve'] })
+    const ctx = await setup()
+    await ctx.plugin(UserQuestionService)
+    const asked: AskUserQuestionRequest[] = []
     const controller = new AbortController()
-    const result = await executeToolFixture(ctx, {
+    const toolAbort = new Error('tool aborted')
+    const observed: AbortSignal[] = []
+    // The dispatched signal composes the request lifetime with the tool's own,
+    // so aborting the tool must still withdraw the awaited review.
+    registerQuestionAnswerer(ctx, {
+      ask(request) {
+        asked.push(request)
+        if (request.signal !== undefined) observed.push(request.signal)
+        return new Promise((_resolve, reject) => {
+          request.signal?.addEventListener('abort', () => { reject(request.signal?.reason) }, { once: true })
+        })
+      },
+    })
+    const agent = await agentWithSession(ctx, 'abort-agent', { active: true })
+
+    const running = executeToolFixture(ctx, {
       toolSet: await ctx.tools.resolve({ agent, modelSelection: TEST_MODEL_SELECTION, signal: testToolSignal }),
       callId: ToolCallId(`call-exit-${++callCounter}`),
       name: EXIT_PLAN_MODE,
@@ -1126,8 +1155,15 @@ describe('exit_plan_mode', () => {
       agent,
       signal: controller.signal,
     })
-    expect(result.isError).toBe(false)
-    expect(asked[0]?.signal).toBe(controller.signal)
+    await vi.waitFor(() => { expect(asked).toHaveLength(1) })
+    expect(observed[0]?.aborted).toBe(false)
+    controller.abort(toolAbort)
+    expect(observed[0]?.aborted).toBe(true)
+    expect(observed[0]?.reason).toBe(toolAbort)
+    expect(await running).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: 'Error: ask_user_question was aborted before the user answered' }],
+    })
   })
 
   it('fails the call when the plugin is disposed while the review awaits (no phantom exit)', async () => {

@@ -221,7 +221,7 @@ describe('Remote event Host source', () => {
     await ctx.fiber.dispose()
   })
 
-  it('bridges scoped waterfall result, next delegation, and rejection', async () => {
+  it('bridges a scoped question result through the Host source', async () => {
     const { ctx, gateway } = await setup()
     const abort = new AbortController()
     const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
@@ -243,7 +243,7 @@ describe('Remote event Host source', () => {
       target,
       'user-questions/request',
       [request],
-      () => Promise.resolve('host fallback'),
+      () => new Promise<never>(() => {}),
     )
     const claimedDispatch = invocationOf((await iterator.next()).value)
     expect(claimedDispatch).toMatchObject({
@@ -254,6 +254,21 @@ describe('Remote event Host source', () => {
     claimedDispatch.resolve({ kind: 'result', value: 'client answer' })
     await expect(claimed).resolves.toBe('client answer')
 
+    const done = iterator.next()
+    abort.abort()
+    await expect(done).resolves.toEqual({ done: true, value: undefined })
+    await ctx.fiber.dispose()
+  })
+
+  it('delegates a question Client next() to the Host chain', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    const agentCtx = ctx.extend()
+    const agent = { id: 'agent-1', ctx: agentCtx }
+    const target = scopeTarget(ctx, agent)
+    const request = { questions: [], agent }
+
     const delegated = waterfallRaw(
       ctx,
       target,
@@ -261,24 +276,44 @@ describe('Remote event Host source', () => {
       [request],
       () => Promise.resolve('host fallback'),
     )
-    const delegatedDispatch = invocationOf((await iterator.next()).value)
-    delegatedDispatch.resolve({ kind: 'next' })
+    // The pull itself advances the queue; the invocation is asserted by `handoff` below.
+    invocationOf((await iterator.next()).value)
+    // The race starts the Host chain after the Gateway claims the invocation, which
+    // the pull-driven queue reports on the consumer's NEXT pull.
+    const handoff = iterator.next()
     await expect(delegated).resolves.toBe('host fallback')
+    await vi.waitFor(() => { expect(handoff).toBeDefined() })
 
+    const done = iterator.next()
+    abort.abort()
+    await expect(done).resolves.toEqual({ done: true, value: undefined })
+    await ctx.fiber.dispose()
+  })
+
+  it('fails a question closed when the Client surface rejects it', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    const agentCtx = ctx.extend()
+    const agent = { id: 'agent-1', ctx: agentCtx }
+    const target = scopeTarget(ctx, agent)
+    const request = { questions: [], agent }
     const rejection = Object.assign(new Error('the user cancelled ask_user_question'), {
       code: 'ASK_CANCELLED',
     })
+
     const rejected = waterfallRaw(
       ctx,
       target,
       'user-questions/request',
       [request],
-      () => Promise.resolve('host fallback'),
+      () => new Promise<never>(() => {}),
     )
-    const rejectedAssertion = expect(rejected).rejects.toBe(rejection)
     const rejectedDispatch = invocationOf((await iterator.next()).value)
     rejectedDispatch.reject(rejection)
-    await rejectedAssertion
+    // A rejection is a decision (the same contract an approval follows): the ask
+    // fails closed instead of leaving the tool call waiting on no surface.
+    await expect(rejected).rejects.toBe(rejection)
 
     const done = iterator.next()
     abort.abort()
@@ -424,6 +459,36 @@ describe('Remote event waterfall across the composed Gateway', () => {
     await client.stop()
   })
 
+  it('asks both surfaces for a question, and a Host answer dismisses the Client card', async () => {
+    const host = await composed()
+    const client = await openEventStream(host.ctx)
+    const agent = { id: 'agent-question-host-wins', ctx: host.ctx.extend() }
+    const asked: object[] = []
+    host.ctx.on('user-questions/request', (request) => {
+      asked.push(request)
+      return Promise.resolve({ answers: [{ id: 'q1', selected: ['host'] }] })
+    })
+
+    const pending = waterfallRaw(
+      host.ctx,
+      scopeTarget(host.ctx, agent),
+      'user-questions/request',
+      [{ questions: [{ id: 'q1', header: 'FC-5', question: '需要等离子体吗？' }], agent }],
+      () => Promise.reject(new Error('no user-questions answerer accepted the request')),
+    )
+
+    await expect(pending).resolves.toEqual({ answers: [{ id: 'q1', selected: ['host'] }] })
+    // The in-process panel is reached even while a Client stream is connected.
+    expect(asked).toHaveLength(1)
+    await vi.waitFor(() => {
+      const frames = client.frames()
+      const delivered = frames.find(frame => frame.type === 'waterfall')
+      expect(delivered).toBeDefined()
+      expect(frames).toContainEqual({ type: 'cancel', eventId: delivered?.eventId })
+    })
+    await client.stop()
+  })
+
   it('does not ask the Host chain when the Gateway rejects the invocation', async () => {
     const host = await composed()
     await openEventStream(host.ctx)
@@ -475,10 +540,12 @@ describe('Remote event waterfall across the composed Gateway', () => {
     expect(delegated).toBe(1)
   })
 
-  it('keeps user-questions on the Client-first path without asking the Host chain', async () => {
+  it('lets an early Client answer win while the question Host answerer stays pending', async () => {
     const host = await composed()
     const client = await openEventStream(host.ctx)
     const agent = { id: 'agent-questions', ctx: host.ctx.extend() }
+    // Asked concurrently with the Client card, and never resolved here: the Client
+    // answer has to settle the request while this promise is still open.
     const asked = vi.fn((): Promise<never> => new Promise<never>(() => {}))
     host.ctx.on('user-questions/request', asked)
 
@@ -494,14 +561,13 @@ describe('Remote event waterfall across the composed Gateway', () => {
       delivered = client.frames().find(frame => frame.type === 'waterfall')
       expect(delivered).toBeDefined()
     })
-    expect(asked).not.toHaveBeenCalled()
+    expect(asked).toHaveBeenCalledTimes(1)
 
     await sendEventResult(host, client.clientId, String(delivered?.eventId), {
       kind: 'result',
       value: { answers: [] },
     })
     await expect(pending).resolves.toEqual({ answers: [] })
-    expect(asked).not.toHaveBeenCalled()
     await client.stop()
   })
 })
