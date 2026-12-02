@@ -159,7 +159,9 @@ overrideOf(session: Session): ApprovalPolicy | undefined
  * instead of from a live `approval/request` dispatch. The first answer wins:
  * whichever surface settles the request first appends its single
  * `approval/decided`; a later answer is refused with a structured failure
- * instead of a second audit event.
+ * instead of a second audit event. An ask the projection still shows but no
+ * live dispatch owns is settled `'cancelled'` before the refusal, so it never
+ * stays undecided.
  * @param agent - live agent owning the Session the card was restored for.
  * @param id - the `approval/asked` identity shown by the projection.
  * @param decision - the interactive decision the user made.

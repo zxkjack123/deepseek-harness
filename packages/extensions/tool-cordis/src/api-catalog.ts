@@ -413,6 +413,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when no turn is open or either audit event fails before the session append commit point.'],
       },
       {
+        signature: 'policyOf(session: Session): ApprovalPolicy',
+        description: 'The session\'s effective policy: its projected override, else the configured default (the schema already defaulted an omitted policy to `\'ask\'`; the `??` only narrows the optional-input TYPE). Consumers that must mirror a session\'s current policy — delegation inheritance among them — read this rather than overrideOf, which omits the configured default.',
+        parameters: [{ name: 'session', description: 'the exact accepted session whose policy applies.' }],
+        returns: 'the policy every ask for this session resolves under right now.',
+      },
+      {
         signature: 'overrideOf(session: Session): ApprovalPolicy | undefined',
         description: 'Read the session override without applying the configured default.',
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],
@@ -420,7 +426,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote answerLate(agent: Agent, id: ApprovalRequestId, decision: ApprovalDecision): void',
-        description: 'Deliver a decision for a request this Client knows from the projection instead of from a live `approval/request` dispatch. The first answer wins: whichever surface settles the request first appends its single `approval/decided`; a later answer is refused with a structured failure instead of a second audit event.',
+        description: 'Deliver a decision for a request this Client knows from the projection instead of from a live `approval/request` dispatch. The first answer wins: whichever surface settles the request first appends its single `approval/decided`; a later answer is refused with a structured failure instead of a second audit event. An ask the projection still shows but no live dispatch owns is settled `\'cancelled\'` before the refusal, so it never stays undecided.',
         parameters: [{ name: 'agent', description: 'live agent owning the Session the card was restored for.' }, { name: 'id', description: 'the `approval/asked` identity shown by the projection.' }, { name: 'decision', description: 'the interactive decision the user made.' }],
         throws: ['{RemoteError} `approval/bad-outcome` for an outcome a Client may not send, `approval/not-pending` when no request by that id awaits a decision, `approval/wrong-session` when the id belongs to another Session, and `approval/already-answered` when another surface already settled it.'],
       },
@@ -3821,7 +3827,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'section(section: PromptSection): () => void',
-        description: 'Register an ordered prompt section in the calling context\'s scope. A scoped section shadows a global section with the same name; duplicates within one layer and non-finite orders throw. Registration and disposal emit `system-prompt/change`.',
+        description: 'Register an ordered prompt section in the calling context\'s scope. A scoped section shadows a global section with the same name; duplicates within one layer, non-finite orders, and malformed static templates throw. Registration and disposal emit `system-prompt/change`.',
         parameters: [{ name: 'section', description: 'the section to register.' }],
         returns: 'the exact Cordis effect disposer.',
       },
@@ -3839,7 +3845,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'context(context: PromptContext): () => void',
-        description: 'Register ordered dynamic context in the calling context\'s scope. Scoped entries shadow global entries with the same name.',
+        description: 'Register ordered dynamic context in the calling context\'s scope. Scoped entries shadow global entries with the same name; a malformed static template throws at registration.',
         parameters: [{ name: 'context', description: 'the context contribution to register.' }],
         returns: 'the exact Cordis effect disposer.',
       },
@@ -4301,10 +4307,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer>',
-        description: 'Ask the scoped answerer waterfall and wait for the user\'s answer.\n\nWhen a caller supplies an agent, human interaction is valid only for the exact live instance of an ordinary Session. Explicit subagent origin rejects delegated callers; historical ordinary forks may retain parent metadata and still ask normally.',
+        description: 'Ask the scoped answerer waterfall and wait for the user\'s answer.\n\nWhen a caller supplies an agent, human interaction is valid for the exact live instance of any Session, ordinary or delegated: a delegated caller\'s question reaches the same answerers its parent uses, and the request carries the caller so a scoped answerer binds the answer to the calling Session.',
         parameters: [{ name: 'request', description: 'Questions, owner agent, and abort signal.' }],
         returns: 'The answer chosen or typed by the human.',
-        throws: ['{UserQuestionError} code `ASK_ABORTED` when the supplied signal is already or becomes aborted, `CALLER_NOT_LIVE` when a supplied agent is not the registry\'s exact live instance, or `DELEGATED_CALLER` when that live agent has subagent origin.'],
+        throws: ['{UserQuestionError} code `ASK_ABORTED` when the supplied signal is already or becomes aborted, or `CALLER_NOT_LIVE` when a supplied agent is not the registry\'s exact live instance.'],
       },
     ],
   },
