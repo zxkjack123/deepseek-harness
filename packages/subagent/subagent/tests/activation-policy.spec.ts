@@ -368,7 +368,10 @@ describe('delegated approval policy', () => {
       await run.result
       const delegation = run.localAgent.session.snapshotEvents()
         .filter((event): event is SessionEvent<'user/message'> => event.type === 'user/message')
-        .flatMap(event => event.data.source.kind === 'runtime-context' ? event.data.source.sections ?? [] : [])
+        .flatMap((event) => {
+          const { source } = event.data
+          return source.kind === 'runtime-context' && source.form === 'snapshot' ? source.sections : []
+        })
         .find(section => section.name === 'subagent:delegation')
       expect(delegation?.text).toContain(sentence)
     } finally {
