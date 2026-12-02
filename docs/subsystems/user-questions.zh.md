@@ -277,17 +277,16 @@ async askTimed( request: AskUserQuestionRequest & { agent: Agent }, callId: Tool
 /**
  * Ask the scoped answerer waterfall and wait for the user's answer.
  *
- * When a caller supplies an agent, human interaction is valid only for the
- * exact live instance of an ordinary Session. Explicit subagent origin
- * rejects delegated callers; historical ordinary forks may retain parent
- * metadata and still ask normally.
+ * When a caller supplies an agent, human interaction is valid for the exact
+ * live instance of any Session, ordinary or delegated: a delegated caller's
+ * question reaches the same answerers its parent uses, and the request carries
+ * the caller so a scoped answerer binds the answer to the calling Session.
  *
  * @param request Questions, owner agent, and abort signal.
  * @returns The answer chosen or typed by the human.
  * @throws {UserQuestionError} code `ASK_ABORTED` when the supplied signal
- *   is already or becomes aborted, `CALLER_NOT_LIVE` when a supplied agent
- *   is not the registry's exact live instance, or `DELEGATED_CALLER` when
- *   that live agent has subagent origin.
+ *   is already or becomes aborted, or `CALLER_NOT_LIVE` when a supplied agent
+ *   is not the registry's exact live instance.
  */
 async ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer>
 ```
