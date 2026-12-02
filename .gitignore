@@ -59,3 +59,27 @@ native/system/test/bin/
 /work/
 /out/
 /deliverables/
+
+# 本地一次性 scratch（2026-12-02 分诊，均未跟踪）
+/.diagram-demo/
+/.kroki-probe/
+/.layout-lab/
+/.lead-tmp/
+/.tmp-analysis/
+/.tmp-cards/
+/.tmp-feishu-bridge/
+/.tmp-patent-review/
+/.tmp-skills/
+/.vision-tmp/
+/.release/
+/.idx.json
+/.tmp-index.json
+/.scratch-proxy.log
+/.draft-*.md
+/.ref-*.html
+/.tmp/
+/err.txt
+/lb.html
+/picker.md
+/rows.tsv
+/shadow-pending-question.png
