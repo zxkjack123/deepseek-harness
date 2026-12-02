@@ -256,6 +256,27 @@ function attachDescriptor(): InvocationDescriptor {
 
 type WebSocketGlobal = { WebSocket?: typeof WebSocket }
 
+/**
+ * Stand in for the browser document the Connection reads: the URL base plus the
+ * page-resume listeners `installConnection` subscribes to, which a bare `{ baseURI }`
+ * object lacks (`watchBrowserResume` calls them unconditionally on a real page).
+ * @param baseURI - document base the Connection resolves routes against.
+ * @returns the stand-in document.
+ */
+function stubDocument(baseURI: string): {
+  baseURI: string
+  visibilityState: 'visible'
+  addEventListener: () => void
+  removeEventListener: () => void
+} {
+  return {
+    baseURI,
+    visibilityState: 'visible',
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }
+}
+
 class FakeWebSocket extends EventTarget {
   static readonly CONNECTING = 0
   static readonly OPEN = 1
@@ -2389,7 +2410,7 @@ describe('Client Typert API', () => {
     ;(globalThis as WebSocketGlobal).WebSocket = FakeWebSocket as unknown as typeof WebSocket
     Object.defineProperty(globalThis, 'document', {
       configurable: true,
-      value: { baseURI: 'https://harness.example/' },
+      value: stubDocument('https://harness.example/'),
     })
     FakeWebSocket.sockets.length = 0
     const call = vi.fn<ConnectionHandle['rpc']['call']>()
@@ -3357,7 +3378,7 @@ async function withFakeWebSocket(
   const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location')
   ;(globalThis as WebSocketGlobal).WebSocket = FakeWebSocket as unknown as typeof WebSocket
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI } })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: stubDocument(baseURI) })
   Object.defineProperty(globalThis, 'location', {
     configurable: true,
     value: { origin: new URL(baseURI).origin },
