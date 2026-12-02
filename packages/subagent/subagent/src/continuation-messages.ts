@@ -99,6 +99,8 @@ export function withResultDeliveryGuidance(
         + 'parent is still online. Include the result and relevant evidence in that answer; the parent does not '
         + 'receive your full transcript, tool output, or reasoning. If your last action is a message to your '
         + 'parent, the completion notice omits your final answer; include the result and relevant evidence in that message. '
+        + 'Write large outputs to disk as you go: a single response larger than the output budget is discarded instead '
+        + 'of delivered, so land each section in the workspace before starting the next. '
         + `When you cannot finish the task, start that answer with ${INCOMPLETE_MARKER} and state what you completed and `
         + 'what remains: the parent treats that marker as a failed delegation it must re-dispatch or take over.',
     },
@@ -174,6 +176,14 @@ export function createSettlementMessage(
         ? [{ type: 'text' as const, text: `Structured result: ${JSON.stringify(terminal.structured)}` }] : [],
       ...terminal.diagnostic !== undefined
         ? [{ type: 'text' as const, text: terminal.diagnostic }] : [],
+      ...terminal.stopReason === 'max-tokens'
+        ? [{
+          type: 'text' as const,
+          text: 'Anything it already wrote stays on disk: send it a follow-up message to continue from where it '
+            + 'stopped, or split the task into smaller parts. Re-running the whole task unchanged spends the same '
+            + 'room again.',
+        }]
+        : [],
     ],
     source: {
       kind: 'subagent-settled' as const,

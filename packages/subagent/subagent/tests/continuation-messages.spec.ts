@@ -21,6 +21,14 @@ describe('settlement attribution', () => {
       expect(message.content.slice(1)).toEqual([
         { type: 'text', text: 'Its closing message:' },
         ...terminal.output,
+        ...stopReason === 'max-tokens'
+          ? [{
+            type: 'text',
+            text: 'Anything it already wrote stays on disk: send it a follow-up message to continue from where it '
+              + 'stopped, or split the task into smaller parts. Re-running the whole task unchanged spends the same '
+              + 'room again.',
+          }]
+          : [],
       ])
     },
   )

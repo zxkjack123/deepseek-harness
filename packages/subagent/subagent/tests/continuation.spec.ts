@@ -1,4 +1,5 @@
 import { listChildren } from '../src/list-children.ts'
+import { withResultDeliveryGuidance } from '../src/continuation-messages.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -3136,9 +3137,29 @@ describe('continuable settlement delivery', () => {
     await waitNoActivation(ctx, started.childId)
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
+    // The parent needs an actionable next step, not only the reason: a child that ran out of
+    // room left work on disk and can be continued instead of re-run from the start.
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} ran out of room before it finished.\nIts closing message:\nhalf an ans`,
+      `Background subagent ${started.name} ran out of room before it finished.\nIts closing message:\nhalf an ans\n`
+      + 'Anything it already wrote stays on disk: send it a follow-up message to continue from where it '
+      + 'stopped, or split the task into smaller parts. Re-running the whole task unchanged spends the same '
+      + 'room again.',
     )
+  })
+
+  it('tells the child to land large outputs on disk instead of one oversized response', () => {
+    const blocks = withResultDeliveryGuidance([{ type: 'text', text: 'task' }])
+    const joined = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    expect(joined).toContain('Write large outputs to disk as you go')
+  })
+
+  it('tells the parent how to continue a child that ran out of room', async () => {
+    const { ctx, parent } = await setup([maxTokensResponse('half an ans'), textResponse('parent ack')])
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+    await waitNoActivation(ctx, started.childId)
+
+    await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
+    expect(settlementNotices(parent)[0]!.text).toContain('send it a follow-up message')
   })
 
   it('tells the parent a policy-rejected delivery was declined, not finished', async () => {
