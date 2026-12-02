@@ -523,7 +523,9 @@ describe('Remote event waterfall across the composed Gateway', () => {
   })
 
   it('returns the declared no-answerer value while delegating exactly once', async () => {
-    const host = await composed()
+    // 零宽限：本用例断言的是「无 answerer 时用声明的缺省值、且只委托一次」，不涉及
+    // 宽限窗口本身；默认 60 s 会让它等满窗口才委托（见 armRemoteEventFallback）。
+    const host = await composed({ remoteEventFallbackGraceMs: 0 })
     const agent = { id: 'agent-no-answerer', ctx: host.ctx.extend() }
     let delegated = 0
 
@@ -583,14 +585,14 @@ afterEach(async () => {
   await Promise.all(composedHosts.splice(0).map(ctx => ctx.fiber.dispose()))
 })
 
-async function composed(): Promise<ComposedHost> {
+async function composed(gateway: { remoteEventFallbackGraceMs?: number } = {}): Promise<ComposedHost> {
   const ctx = new Context()
   composedHosts.push(ctx)
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
   provideBrowserCredentials(ctx)
   await ctx.plugin(TypertRegistry)
   await ctx.plugin(RemoteAccessService)
-  await ctx.plugin(TypertGatewayService)
+  await ctx.plugin(TypertGatewayService, gateway)
   await ctx.plugin({ inject: [...connectionInject], apply: applyConnection })
   await ctx.plugin({ inject: [...inject], apply })
   return { ctx, origin: `http://127.0.0.1:${String(ctx.webServer.port)}`, cookie: browserCookie(ctx) }
