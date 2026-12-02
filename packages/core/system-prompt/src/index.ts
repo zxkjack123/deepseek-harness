@@ -62,6 +62,7 @@ export interface PromptSection {
    * Static text or a provider evaluated at each assembly with that assembly's
    * {@link AssembleContext}. The text may reference `{{variable}}`s — they are
    * interpolated later, by {@link renderPrompt}, unless `interpolate` is false.
+   * Static text with a malformed reference fails when the section registers.
    */
   readonly text: string | ((context: AssembleContext) => string)
   /** Whether to interpolate prompt variables. Defaults to true; false preserves literal text. */
@@ -289,7 +290,9 @@ export interface Config {
  * the rest with blank lines. Sections with `interpolate: false` retain literal
  * text. Malformed, unknown, or undefined references in other sections throw;
  * a lone `{{` without any later `}}` is literal prose, and substituted values
- * are not scanned again.
+ * are not scanned again. A malformed reference in static registered text has
+ * already failed at registration; this pass still guards provider text and
+ * unresolved names.
  * @param assembly - the assembly whose sections and variables to render.
  * @returns the rendered prompt, or `''` when all sections are empty.
  */
@@ -342,13 +345,27 @@ export function renderContextSections(assembly: PromptAssembly): ContextSnapshot
     .filter(section => section.text.length > 0)
 }
 
-/** Interpolate one section or context and attribute diagnostics to its owning input. */
-function interpolate(
-  input: AssembledSection | AssembledContext,
-  variables: Record<string, string | undefined>,
-  kind: 'section' | 'context',
-): string {
-  const text = input.text
+/** Which prompt input a template belongs to, for diagnostics and load-time checks. */
+interface TemplateOwner {
+  /** Contribution kind named in diagnostics. */
+  readonly kind: 'section' | 'context'
+  /** The owning contribution's unique name. */
+  readonly name: string
+}
+
+/**
+ * Replace every `{{name}}` reference in a template and keep the surrounding
+ * literal prose. Malformed references throw; a lone `{{` with no later `}}` is
+ * literal prose, and substituted values are not scanned again.
+ *
+ * The same walk verifies a template whose references cannot be resolved yet:
+ * pass a resolver returning `''` and only the syntax checks remain observable.
+ * @param text - the template text to render.
+ * @param owner - the contribution that diagnostics attribute references to.
+ * @param resolve - supplies the replacement for each syntactically valid reference.
+ * @returns the text with every reference replaced.
+ */
+function renderTemplate(text: string, owner: TemplateOwner, resolve: (name: string) => string): string {
   let result = ''
   let last = 0
   for (let open = text.indexOf('{{'); open >= 0; open = text.indexOf('{{', last)) {
@@ -356,7 +373,7 @@ function interpolate(
     if (group === null) {
       // A later closing brace makes this malformed; otherwise it is literal prose.
       if (text.indexOf('}}', open + 2) >= 0) {
-        throw new Error(`malformed prompt variable reference at "${text.slice(open, open + 16)}…" in ${kind} "${input.name}" (references are complete simple {{name}} groups)`)
+        throw new Error(`malformed prompt variable reference at "${text.slice(open, open + 16)}…" in ${owner.kind} "${owner.name}" (references are complete simple {{name}} groups)`)
       }
       result += text.slice(last, open + 2)
       last = open + 2
@@ -365,21 +382,51 @@ function interpolate(
     // `{{}}` yields an empty name and follows the malformed-reference path.
     const name = group[0].slice(2, -2)
     if (!VARIABLE_NAME.test(name)) {
-      throw new Error(`malformed prompt variable reference "{{${name}}}" in ${kind} "${input.name}" (variable names match ${String(VARIABLE_NAME)})`)
+      throw new Error(`malformed prompt variable reference "{{${name}}}" in ${owner.kind} "${owner.name}" (variable names match ${String(VARIABLE_NAME)})`)
     }
-    // Do not resolve unregistered names through Object.prototype.
-    if (!Object.hasOwn(variables, name)) {
-      const known = Object.keys(variables)
-      throw new Error(`unknown prompt variable "{{${name}}}" in ${kind} "${input.name}"; registered variables: ${known.length > 0 ? known.join(', ') : '(none)'}`)
-    }
-    const value = variables[name]
-    if (value === undefined) {
-      throw new Error(`prompt variable "{{${name}}}" has no value for this assembly (${kind} "${input.name}")`)
-    }
-    result += text.slice(last, open) + value
+    result += text.slice(last, open) + resolve(name)
     last = open + group[0].length
   }
   return result + text.slice(last)
+}
+
+/** Interpolate one section or context and attribute diagnostics to its owning input. */
+function interpolate(
+  input: AssembledSection | AssembledContext,
+  variables: Record<string, string | undefined>,
+  kind: 'section' | 'context',
+): string {
+  const owner: TemplateOwner = { kind, name: input.name }
+  return renderTemplate(input.text, owner, (name) => {
+    // Do not resolve unregistered names through Object.prototype.
+    if (!Object.hasOwn(variables, name)) {
+      const known = Object.keys(variables)
+      throw new Error(`unknown prompt variable "{{${name}}}" in ${owner.kind} "${owner.name}"; registered variables: ${known.length > 0 ? known.join(', ') : '(none)'}`)
+    }
+    const value = variables[name]
+    if (value === undefined) {
+      throw new Error(`prompt variable "{{${name}}}" has no value for this assembly (${owner.kind} "${owner.name}")`)
+    }
+    return value
+  })
+}
+
+/**
+ * Reject a malformed reference in static contribution text when it registers,
+ * so a deployment typo fails at plugin load instead of in the first agent turn
+ * that renders the prompt. Registered variable names are not checked here:
+ * variables register per scope and the assembly waterfall may add more, so an
+ * unregistered name stays a render failure. Text a provider produces per
+ * assembly has no load-time equivalent and is checked when it renders.
+ * @param contribution - the section or context about to register.
+ * @param kind - contribution kind named in diagnostics.
+ */
+function assertStaticTemplate(
+  contribution: Pick<PromptSection, 'name' | 'text' | 'interpolate'>,
+  kind: 'section' | 'context',
+): void {
+  if (contribution.interpolate === false || typeof contribution.text !== 'string') return
+  renderTemplate(contribution.text, { kind, name: contribution.name }, () => '')
 }
 
 /** Resolve one registered runtime fact without assembling sections or tools. */
@@ -476,8 +523,8 @@ export class SystemPrompt extends Service {
   /**
    * Register an ordered prompt section in the calling context's scope. A scoped
    * section shadows a global section with the same name; duplicates within one
-   * layer and non-finite orders throw. Registration and disposal emit
-   * `system-prompt/change`.
+   * layer, non-finite orders, and malformed static templates throw. Registration
+   * and disposal emit `system-prompt/change`.
    * @param section - the section to register.
    * @returns the exact Cordis effect disposer.
    */
@@ -485,6 +532,7 @@ export class SystemPrompt extends Service {
     if (!Number.isFinite(section.order)) {
       throw new TypeError(`prompt section "${section.name}" order must be a finite number`)
     }
+    assertStaticTemplate(section, 'section')
     return this.layers.effect(
       this.ctx,
       layer => layer.sections.insert(section.name, section),
@@ -512,7 +560,8 @@ export class SystemPrompt extends Service {
 
   /**
    * Register ordered dynamic context in the calling context's scope. Scoped
-   * entries shadow global entries with the same name.
+   * entries shadow global entries with the same name; a malformed static
+   * template throws at registration.
    * @param context - the context contribution to register.
    * @returns the exact Cordis effect disposer.
    */
@@ -520,6 +569,7 @@ export class SystemPrompt extends Service {
     if (!Number.isFinite(context.order)) {
       throw new TypeError(`prompt context "${context.name}" order must be a finite number`)
     }
+    assertStaticTemplate(context, 'context')
     return this.layers.effect(
       this.ctx,
       layer => layer.contexts.insert(context.name, context),

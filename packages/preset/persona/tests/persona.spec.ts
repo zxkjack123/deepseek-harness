@@ -62,6 +62,16 @@ describe('the persona row', () => {
       .rejects.toThrow(/"deployment:persona-prefix" is already registered/)
   })
 
+  it('rejects a malformed persona template when the row loads, not when the scope renders', async () => {
+    const ctx = await harness('deployment identity')
+    const key: ScopeKey = { agent: 'malformed-template' }
+
+    let error: unknown
+    try { await createScope(ctx, key).ctx.plugin(Persona, { prefix: 'Greet {{recipient.salutation}}.' }) }
+    catch (caught) { error = caught }
+    expect(String(error)).toContain('malformed prompt variable reference "{{recipient.salutation}}" in section "deployment:persona-prefix"')
+  })
+
   it('shadows the deployment default for one scope only', async () => {
     const ctx = await harness('deployment identity')
     const key: ScopeKey = { agent: 'a1' }

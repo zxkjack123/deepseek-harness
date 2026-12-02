@@ -63,7 +63,7 @@ ctx.systemPrompt.section({
 })
 ```
 
-Set `interpolate: false` on a section or dynamic context to preserve its text literally, including `{{…}}` groups in generated tool documentation or directory names. Other contributions interpolate variables by default.
+Set `interpolate: false` on a section or dynamic context to preserve its text literally, including `{{…}}` groups in generated tool documentation or directory names. Other contributions interpolate variables by default. A static template with a malformed `{{…}}` group fails when the section or context registers, so a deployment typo surfaces at plugin load instead of in the turn that renders the prompt; text a provider produces per assembly, and references to names that are unregistered or valueless at render, still fail at render.
 
 `refreshContext(assembly, context)` refreshes registered runtime facts after pre-step and route preparation. It preserves accepted sections, tools, variables, and contexts contributed only by the assembly waterfall, applies current optional-context suppression, and restores missing required entries. Put changing facts in context providers; registered context text is read again before admission.
 
@@ -178,6 +178,7 @@ These limits define when prompt assembly needs special care. They are current pa
 
 - **Deployment-authored prompt text is config/composition only** — this plugin owns the global persona prefix and suffix defaults, creator plugins may register agent-scoped shadows, and other sections come from the plugin that owns the fact; there is no end-user prompt-editing API.
 - **No inline escape syntax in interpolated text** — use `interpolate: false` when a whole section must preserve literal braces.
+- **A template's reference names resolve only at render** — registration rejects malformed groups, but an unregistered or valueless name cannot be judged there because variables register per scope and the assembly waterfall can add more.
 - **`toolOrder` misconfiguration surfaces at prompt assembly (the first turn), not at boot** — only shape violations throw at config load.
 
 

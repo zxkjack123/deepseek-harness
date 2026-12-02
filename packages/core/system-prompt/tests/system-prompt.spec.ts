@@ -217,6 +217,30 @@ describe('SystemPrompt', () => {
       }
     })
 
+    it('rejects a malformed persona template when the plugin loads, not when a prompt renders', async () => {
+      const ctx = new Context()
+      try {
+        let error: unknown
+        try { await ctx.plugin(SystemPrompt, { personaPrefix: 'Greet {{recipient.salutation}}.' }) }
+        catch (caught) { error = caught }
+        expect(String(error)).toContain('malformed prompt variable reference "{{recipient.salutation}}" in section "deployment:persona-prefix"')
+      } finally {
+        await ctx.fiber.dispose()
+      }
+    })
+
+    it('rejects a malformed persona suffix template when the plugin loads', async () => {
+      const ctx = new Context()
+      try {
+        let error: unknown
+        try { await ctx.plugin(SystemPrompt, { personaSuffix: 'Workspace {{cwd.path}}.' }) }
+        catch (caught) { error = caught }
+        expect(String(error)).toContain('malformed prompt variable reference "{{cwd.path}}" in section "deployment:persona-suffix"')
+      } finally {
+        await ctx.fiber.dispose()
+      }
+    })
+
     it('registers the harness identity and the configured deployment persona', async () => {
       const ctx = new Context()
       await ctx.plugin(SystemPrompt, { personaPrefix: 'You are DeepSeek Harness.' })
@@ -756,6 +780,26 @@ describe('SystemPrompt', () => {
         tools: [],
         variables: { model: 'm' },
       })).toThrow('malformed prompt variable reference "{{ model }}" in section "s"')
+    })
+
+    it('fails a malformed static template when it registers, before any render', async () => {
+      const ctx = new Context()
+      try {
+        await ctx.plugin(SystemPrompt)
+        expect(() => ctx.systemPrompt.section({ name: 's', order: 0, text: 'on {{ model }}' }))
+          .toThrow('malformed prompt variable reference "{{ model }}" in section "s"')
+        expect(() => ctx.systemPrompt.context({ name: 'c', order: 0, text: 'on {{model.path}}' }))
+          .toThrow('malformed prompt variable reference "{{model.path}}" in context "c"')
+        // The mangled-group class (a `}}` still following an incomplete group) fails there too.
+        expect(() => ctx.systemPrompt.section({ name: 'm', order: 2, text: 'x {{a{b}} y' }))
+          .toThrow('malformed prompt variable reference at "{{a{b}} y…" in section "m"')
+        // Provider-produced text has no load-time value, so it still fails at render.
+        ctx.systemPrompt.section({ name: 'p', order: 1, text: () => 'on {{ model }}' })
+        const assembly = await ctx.systemPrompt.assemble()
+        expect(() => renderPrompt(assembly)).toThrow('malformed prompt variable reference "{{ model }}" in section "p"')
+      } finally {
+        await ctx.fiber.dispose()
+      }
     })
 
     it('leaves a lone {{ verbatim only when NO }} follows anywhere after it', () => {
