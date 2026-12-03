@@ -83,3 +83,10 @@ native/system/test/bin/
 /picker.md
 /rows.tsv
 /shadow-pending-question.png
+
+# 仓内 scratch 兜底（2026-12-04，与 dsh-content 对齐；AGENTS.md 规则 26②）
+# 作用：万一有人在本仓建临时目录，worker 的 `git add -A` 不会把它扫进提交。
+# 注意：`.dsh/` 目前还靠 `.git/info/exclude`（本地副本、不进版本库）挡着，这三条是版本库内的兜底。
+/.dsh/scratch/
+/.dsh/tmp/
+/.pm-tmp/
