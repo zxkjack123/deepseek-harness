@@ -167,6 +167,7 @@ Real-API tests/demos read `DEEPSEEK_API_KEY`, optional `DEEPSEEK_BASE_URL`, and 
 - **PR descriptions:** write and update every PR description with [dsh-pr-description](.agents/skills/dsh-pr-description/SKILL.md).
 - TODO markers: `FIXME`/`TODO`/`XXX` by urgency ([semantics](docs/development.md)).
 - Files end with exactly one trailing newline; `git diff --cached --check` (pre-commit) gates it.
+- The instructions injected into every session (`~/.dsh/AGENTS.md` and this repo's `AGENTS.md`) are read as plain text, so a defect in them changes model behavior with no error anywhere. `python3 "$HOME/opt/dsh-content/scripts/check_agentsmd_integrity.py" --check` gates them pre-commit; it also enforces the render budget, which is **per chain, 65536 B**, not per baseline — the user-global and project files may each reach it.
 
 ## Defensive patterns
 

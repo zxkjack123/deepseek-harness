@@ -24,6 +24,16 @@ pre-commit:
     - name: whitespace (staged)
       run: git diff --cached --check
 
+    # The two AGENTS.md files injected into every session (`~/.dsh/AGENTS.md`
+    # and this repo's `AGENTS.md`) fail silently: the loader reads plain text,
+    # so a dead link, a hand-copied layer body, or a byte overflow past the
+    # render budget changes what the model sees without any error anywhere.
+    # The checker lives outside this repo because only one of the two injected
+    # files lives here. `rc=2` (cannot build evidence) blocks on purpose: an
+    # integrity gate that cannot read its input must not report "intact".
+    - name: agent instructions integrity
+      run: python3 "$HOME/opt/dsh-content/scripts/check_agentsmd_integrity.py" --check
+
     - name: pi-ai provider metadata
       glob: '{pnpm-lock.yaml,packages/llm/llm-pi-ai/package.json,packages/llm/llm-pi-ai/scripts/gen-provider-data.ts,packages/llm/llm-pi-ai/src/provider-data.generated.ts}'
       run: node_modules/.bin/tsx packages/llm/llm-pi-ai/scripts/gen-provider-data.ts --check --cached
