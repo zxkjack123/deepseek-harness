@@ -75,6 +75,16 @@ export function createAgentMessage(
   })
 }
 
+/** Maximum complete closing-text excerpt (including its truncation suffix). */
+const MAX_SETTLEMENT_EXCERPT_CHARS = 900
+const SETTLEMENT_TRUNCATION_SUFFIX = '\n[closing message truncated; full result remains in child session '
+
+function settlementExcerpt(text: string, childId: SessionId): string {
+  const suffix = `${SETTLEMENT_TRUNCATION_SUFFIX}${childId}]`
+  const budget = MAX_SETTLEMENT_EXCERPT_CHARS - suffix.length
+  return `${Array.from(text).slice(0, Math.max(0, budget)).join('')}${suffix}`
+}
+
 /**
  * Append automatic result-delivery guidance to a parent-delivered child's initial task.
  * @param prompt - initial model-visible task blocks.
@@ -130,6 +140,8 @@ function settlementSummary(childName: string, stopReason: SubagentResult['stopRe
 
 /**
  * Build the runtime-owned settlement notice from the child's nonempty closing text.
+ * Oversized inline excerpts are capped at 900 Unicode code points including the
+ * truncation suffix; the complete result remains available in the child session.
  * @param childId - durable child session id recorded as the sender.
  * @param childName - model-facing child name used in the notice text.
  * @param terminal - recorded terminal state for the settled Activation.
@@ -152,6 +164,14 @@ export function createSettlementMessage(
   const closingText = terminal.output.flatMap(block =>
     block.type === 'text' && block.text.length > 0 ? [block] : [],
   )
+  const closingExcerpt = !omitClosingText
+    ? (() => {
+      const text = closingText.map(block => block.text).join('')
+      return Array.from(text).length > MAX_SETTLEMENT_EXCERPT_CHARS
+        ? [{ type: 'text' as const, text: settlementExcerpt(text, childId) }]
+        : closingText
+    })()
+    : []
   return createUserMessage({
     content: [
       { type: 'text' as const, text: summary },
@@ -159,7 +179,7 @@ export function createSettlementMessage(
         ? [{ type: 'text' as const, text: 'It sent you a message just before finishing, so its closing message is omitted.' }]
         : closingText.length === 0
           ? [{ type: 'text' as const, text: 'It left no closing message.' }]
-          : [{ type: 'text' as const, text: 'Its closing message:' }, ...closingText],
+          : [{ type: 'text' as const, text: 'Its closing message:' }, ...closingExcerpt],
       ...terminal.structured !== undefined
         ? [{ type: 'text' as const, text: `Structured result: ${JSON.stringify(terminal.structured)}` }] : [],
       ...terminal.diagnostic !== undefined

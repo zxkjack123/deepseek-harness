@@ -38,6 +38,61 @@ describe('settlement attribution', () => {
 })
 
 describe('continuable settlement content', () => {
+  it('bounds an oversized closing message while retaining a traceable child session id', () => {
+    const longText = 'x'.repeat(2_000)
+    const message = createSettlementMessage(childId, childName, {
+      stopReason: 'completed', output: [{ type: 'text', text: longText }],
+    })
+
+    const rendered = message.content
+      .flatMap(block => block.type === 'text' ? [block.text] : [])
+      .join('')
+    expect(rendered.length).toBeLessThanOrEqual(1_200)
+    expect(rendered).toContain('settled-child')
+    expect(rendered).toContain('truncated')
+  })
+
+  it('keeps an excerpt at the exact limit unmarked', () => {
+    const message = createSettlementMessage(childId, childName, {
+      stopReason: 'completed', output: [{ type: 'text', text: 'x'.repeat(900) }],
+    })
+    expect(message.content.at(-1)).toEqual({ type: 'text', text: 'x'.repeat(900) })
+  })
+
+  it('combines multiple text blocks before applying the bound', () => {
+    const message = createSettlementMessage(childId, childName, {
+      stopReason: 'completed', output: [
+        { type: 'text', text: 'a'.repeat(500) },
+        { type: 'text', text: 'b'.repeat(500) },
+      ],
+    })
+    const excerpt = message.content.at(-1)
+    expect(excerpt?.type).toBe('text')
+    expect(excerpt?.type === 'text' ? excerpt.text : '').toContain('[closing message truncated; full result remains in child session settled-child]')
+  })
+
+  it('triggers truncation at 901 characters and keeps the full excerpt within 900', () => {
+    const message = createSettlementMessage(childId, childName, {
+      stopReason: 'completed', output: [{ type: 'text', text: 'x'.repeat(901) }],
+    })
+    const text = message.content.at(-1)
+    expect(text?.type).toBe('text')
+    expect(text?.type === 'text' ? Array.from(text.text).length : 0).toBeLessThanOrEqual(900)
+    expect(text?.type === 'text' ? text.text : '').toContain('truncated')
+  })
+
+  it('keeps emoji and CJK code points intact with terminal metadata', () => {
+    const message = createSettlementMessage(childId, childName, {
+      stopReason: 'max-tokens', output: [{ type: 'text', text: '界😀'.repeat(600) }],
+      structured: { ok: true }, diagnostic: 'diagnostic',
+    })
+    const excerpt = message.content.find(block => block.type === 'text' && block.text.includes('truncated'))
+    expect(excerpt?.type).toBe('text')
+    expect(() => encodeURIComponent(excerpt?.type === 'text' ? excerpt.text : '')).not.toThrow()
+    expect(message.content.some(block => block.type === 'text' && block.text === 'Structured result: {"ok":true}')).toBe(true)
+    expect(message.content.some(block => block.type === 'text' && block.text === 'diagnostic')).toBe(true)
+  })
+
   it.each([
     ['reasoning before the answer', [reasoning, { type: 'text', text: 'answer' }]],
     ['a tool call after the answer', [{ type: 'text', text: 'answer' }, toolCall]],
