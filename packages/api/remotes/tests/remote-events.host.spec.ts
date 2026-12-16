@@ -236,12 +236,13 @@ describe('Remote event Host source', () => {
       () => Promise.resolve('host fallback'),
     )).rejects.toThrow('must carry its Agent directly')
 
+    const claimedHost = Promise.withResolvers<unknown>()
     const claimed = waterfallRaw(
       ctx,
       target,
       'user-questions/request',
       [request],
-      () => Promise.resolve('host fallback'),
+      () => claimedHost.promise,
     )
     const claimedDispatch = invocationOf((await iterator.next()).value)
     expect(claimedDispatch).toMatchObject({
@@ -251,36 +252,71 @@ describe('Remote event Host source', () => {
     })
     claimedDispatch.resolve({ kind: 'result', value: 'client answer' })
     await expect(claimed).resolves.toBe('client answer')
+    claimedHost.resolve('host late')
+    await new Promise(resolve => setTimeout(resolve, 0))
 
+    const delegatedHost = Promise.withResolvers<unknown>()
     const delegated = waterfallRaw(
       ctx,
       target,
       'user-questions/request',
       [request],
-      () => Promise.resolve('host fallback'),
+      () => delegatedHost.promise,
     )
     const delegatedDispatch = invocationOf((await iterator.next()).value)
     delegatedDispatch.resolve({ kind: 'next' })
+    delegatedHost.resolve('host fallback')
     await expect(delegated).resolves.toBe('host fallback')
 
     const rejection = Object.assign(new Error('the user cancelled ask_user_question'), {
       code: 'ASK_CANCELLED',
     })
+    const rejectedHost = Promise.withResolvers<unknown>()
     const rejected = waterfallRaw(
       ctx,
       target,
       'user-questions/request',
       [request],
-      () => Promise.resolve('host fallback'),
+      () => rejectedHost.promise,
     )
     const rejectedAssertion = expect(rejected).rejects.toBe(rejection)
     const rejectedDispatch = invocationOf((await iterator.next()).value)
     rejectedDispatch.reject(rejection)
     await rejectedAssertion
+    rejectedHost.resolve('host late')
+    await new Promise(resolve => setTimeout(resolve, 0))
 
     const done = iterator.next()
     abort.abort()
     await expect(done).resolves.toEqual({ done: true, value: undefined })
+    await ctx.fiber.dispose()
+  })
+
+  it('races the Host chain against the Client answer and withdraws the losing Client card', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    const agentCtx = ctx.extend()
+    const agent = { id: 'agent-1', ctx: agentCtx }
+    const request = { questions: [], agent }
+    const host = Promise.withResolvers<unknown>()
+    let dismissed = 0
+    const pending = waterfallRaw(
+      ctx,
+      scopeTarget(ctx, agent),
+      'user-questions/request',
+      [request],
+      () => host.promise,
+    )
+    const dispatch = invocationOf((await iterator.next()).value)
+    const resume = iterator.next()
+    dispatch.dismiss = () => { dismissed += 1 }
+    host.resolve('host answer')
+    await expect(pending).resolves.toBe('host answer')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(dismissed).toBe(1)
+    abort.abort()
+    await resume
     await ctx.fiber.dispose()
   })
 

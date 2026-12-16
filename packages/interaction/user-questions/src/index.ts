@@ -443,13 +443,20 @@ export class UserQuestionService extends TypertRemoteService {
       'no user-questions answerer accepted the request',
       'NO_PROVIDER',
     ))
+    const lifetime = new AbortController()
+    const dispatched: AskUserQuestionRequest = {
+      ...request,
+      signal: request.signal === undefined
+        ? lifetime.signal
+        : AbortSignal.any([request.signal, lifetime.signal]),
+    }
     try {
       return await (agent === undefined
-        ? this.ctx.waterfall('user-questions/request', request, noAnswerer)
+        ? this.ctx.waterfall('user-questions/request', dispatched, noAnswerer)
         : this.ctx.waterfall(
           scopeTarget(agent, agent),
           'user-questions/request',
-          { ...request, agent },
+          { ...dispatched, agent },
           noAnswerer,
         ))
     } catch (error) {
@@ -461,6 +468,8 @@ export class UserQuestionService extends TypertRemoteService {
       if (restored instanceof HarnessError) throw restored
       const message = error instanceof Error ? error.message : 'the user-questions answerer failed before the user answered'
       throw new UserQuestionError(message, 'PROVIDER_ERROR', { cause: error })
+    } finally {
+      lifetime.abort(new Error('user-question request settled'))
     }
   }
 }

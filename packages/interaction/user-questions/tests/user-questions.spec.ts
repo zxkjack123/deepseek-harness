@@ -69,7 +69,59 @@ describe('UserQuestionService', () => {
     const result = await ctx.userQuestions.ask({ questions })
 
     expect(result).toEqual({ answers: [{ id: 'confirm', selected: ['yes'] }] })
-    expect(p.seen).toEqual([{ questions }])
+    expect(p.seen).toHaveLength(1)
+    expect(p.seen[0]?.questions).toEqual(questions)
+    expect(p.seen[0]?.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('aborts the dispatched request signal when the ask settles', async () => {
+    const ctx = new Context()
+    await ctx.plugin(UserQuestionService)
+    let dispatchedSignal: AbortSignal | undefined
+    registerAnswerer(ctx, {
+      async ask(request) {
+        dispatchedSignal = request.signal
+        return { answers: [{ id: 'confirm', selected: ['yes'] }] }
+      },
+    })
+
+    await ctx.userQuestions.ask({
+      questions: [{ id: 'confirm', question: 'Proceed?', options: [{ label: 'yes' }] }],
+    })
+
+    expect(dispatchedSignal).toBeInstanceOf(AbortSignal)
+    expect(dispatchedSignal?.aborted).toBe(true)
+    expect(dispatchedSignal?.reason).toEqual(new Error('user-question request settled'))
+  })
+
+  it('keeps the caller signal linked to the dispatched request signal', async () => {
+    const ctx = new Context()
+    await ctx.plugin(UserQuestionService)
+    const caller = new AbortController()
+    let dispatchedSignal: AbortSignal | undefined
+    registerAnswerer(ctx, {
+      ask(request) {
+        dispatchedSignal = request.signal
+        return new Promise((_resolve, reject) => {
+          request.signal?.addEventListener('abort', () => {
+            const reason: unknown = request.signal?.reason
+            reject(reason instanceof Error ? reason : new Error('aborted'))
+          }, { once: true })
+        })
+      },
+    })
+
+    const pending = ctx.userQuestions.ask({
+      questions: [{ id: 'confirm', question: 'Proceed?', options: [{ label: 'yes' }] }],
+      signal: caller.signal,
+    })
+    await vi.waitFor(() => {
+      expect(dispatchedSignal).toBeDefined()
+    })
+    caller.abort(new Error('caller went away'))
+
+    await expect(pending).rejects.toMatchObject({ name: 'UserQuestionError', code: 'ASK_ABORTED' })
+    expect(dispatchedSignal?.aborted).toBe(true)
   })
 
   it('rejects ask requests when no provider is registered', async () => {

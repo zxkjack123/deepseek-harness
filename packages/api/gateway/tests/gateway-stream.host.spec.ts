@@ -330,6 +330,7 @@ function pendingInvocation(
       context: { value: context, subject, agentId: identity as string },
       resolve,
       reject,
+      dismiss: () => {},
     },
     outcome: settled.promise,
     resolve,
@@ -1199,6 +1200,36 @@ describe('Typert Remote streams', () => {
     await rejected
     expect(pending.reject).toHaveBeenCalledTimes(1)
     expect(pending.resolve).not.toHaveBeenCalled()
+  })
+
+  it('withdraws a dismissed pending waterfall from every Client without settling its source', async () => {
+    const { ctx } = await setup(true)
+    const agent = ctx.extend()
+    const pending = pendingInvocation(agent, undefined, 'ship', agentId('agent-dismissed'))
+    const unregister = ctx.typertGateway.registerRemoteEvents(signal => (async function* () {
+      yield pending.dispatch
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) resolve()
+        else signal.addEventListener('abort', () => { resolve() }, { once: true })
+      })
+    })(), REMOTE_HOST)
+    const client = await openEventClient(ctx, 'events-dismissed')
+    await vi.waitFor(() => { expect(deliveredInvocation(client)).toBeDefined() })
+    const delivered = deliveredInvocation(client)
+    pending.dispatch.dismiss()
+
+    await vi.waitFor(() => {
+      expect(client.frames).toContainEqual({
+        type: 'item',
+        streamId: client.streamId,
+        value: { type: 'cancel', eventId: delivered?.eventId },
+      })
+    })
+    expect(pending.resolve).not.toHaveBeenCalled()
+    expect(pending.reject).not.toHaveBeenCalled()
+
+    await unregister()
+    client.socket.close()
   })
 
   it('cancels a pending waterfall when its source rejects during removal', async () => {
