@@ -132,6 +132,23 @@ describe('profile dialects', () => {
     expect(profile).toContain(grant)
     expect(profile.split(grant)).toHaveLength(2)
   })
+
+  it('bwrap workspace-write mounts /tmp as an ephemeral per-call tmpfs, never a host bind', async () => {
+    const args = bwrapProfileArgs(WW)
+    const tmpfs = args.indexOf('--tmpfs')
+    expect(tmpfs).toBeGreaterThan(-1)
+    expect(args[tmpfs + 1]).toBe('/tmp')
+    expect(args.join('\0')).not.toContain('--bind\0/tmp\0/tmp')
+    // Every confine() recomputes the same self-contained mount profile: the
+    // caller gets a fresh tmpfs each call, not a shared directory.
+    const { sandbox } = await setup({}, { platform: 'linux', probeBwrap: () => true })
+    const first = await sandbox.confine(['bash', '-c', 'touch /tmp/x'], WW)
+    const second = await sandbox.confine(['bash', '-c', 'touch /tmp/x'], WW)
+    expect(first.argv).toEqual(second.argv)
+    expect(first.argv).toContain('--tmpfs')
+    expect(first.argv.join('\0')).not.toContain('--bind\0/tmp\0/tmp')
+    expect(first.argv[first.argv.indexOf('--tmpfs') + 1]).toBe('/tmp')
+  })
 })
 
 describe('runnerCommand config', () => {

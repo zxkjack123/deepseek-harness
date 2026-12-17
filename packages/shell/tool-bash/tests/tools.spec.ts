@@ -425,6 +425,8 @@ describe('bash tool', () => {
         .toEqual(['description', 'command'])
       expect(schema.parameters).toHaveProperty('required', ['description', 'command'])
       expect(schema.description).toContain('Provide `description` before `command` in the arguments.')
+      expect(schema.description).toContain('临时目录不跨调用存活')
+      expect(schema.description).toContain('`/tmp` is a fresh per-call temporary directory')
 
       const args = { command: 'printf ok' }
       const result = await call(ctx, 'bash', args)
