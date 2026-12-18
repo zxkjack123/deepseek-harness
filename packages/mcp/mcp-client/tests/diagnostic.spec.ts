@@ -2,7 +2,7 @@
 // verbatim, and hostile shapes (cycles, empty messages, bare values) cannot
 // break the status text they feed.
 import { describe, expect, it } from 'vitest'
-import { SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client'
+import { ProtocolError, SdkErrorCode, SdkHttpError } from '@modelcontextprotocol/client'
 import {
   describeError, eventStreamRefused, McpLocalError, mcpRequestError, redactSecrets, sessionRejected,
 } from '@deepseek-ai/dsh-mcp-client/src/diagnostic.ts'
@@ -117,6 +117,17 @@ describe('session rejection', () => {
     expect(eventStreamRefused(post(404, 'Session not found'))).toBe(false)
     expect(sessionRejected(new TypeError('fetch failed'))).toBe(false)
     expect(eventStreamRefused(new TypeError('fetch failed'))).toBe(false)
+  })
+
+  it('recognizes an HTTP 200 JSON-RPC -32600 "Session not found" error as a rejected session', () => {
+    expect(sessionRejected(new ProtocolError(-32600, 'Session not found'))).toBe(true)
+    expect(sessionRejected(new ProtocolError(-32600, 'Session not found: session-1'))).toBe(true)
+  })
+
+  it('keeps generic JSON-RPC -32600 invalid-request errors apart from an expired session', () => {
+    expect(sessionRejected(new ProtocolError(-32600, 'Invalid Request'))).toBe(false)
+    expect(sessionRejected(new ProtocolError(-32000, 'Session not found'))).toBe(false)
+    expect(sessionRejected(new ProtocolError(-32600, 'Session expired'))).toBe(false)
   })
 })
 

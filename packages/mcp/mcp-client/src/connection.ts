@@ -322,11 +322,36 @@ export function startConnection(
   }
 
   /**
+   * Mark `record` as having lost its session and schedule its replacement connection. Only an established,
+   * current generation starts the replacement wait; a later rejection on the same generation shares it.
+   * @returns true when the error is a session rejection for `record`; false when it is any other failure or `record`
+   *   cannot be replaced.
+   */
+  function expireSession(record: Generation, error: unknown): boolean {
+    if (!sessionRejected(error)) return false
+    if (record.expired !== undefined) return true
+    if (!isCurrent(record) || record.connectedAt === undefined) return false
+    record.expired = replacement()
+    // The generation stays open for the reconnect delay: each request the server refuses receives its own
+    // rejection, and a request the server accepted can still return its result.
+    scheduleReconnect('server session expired', record.connectedAt)
+    // No reconnect follows: the timer only closes the generation, after the refused request has rejected
+    // with its own error instead of the closure reason.
+    reconnectTimer ??= setTimeout(() => {
+      reconnectTimer = undefined
+      settling = release(record)
+    })
+    return true
+  }
+
+  /**
    * Classify the rejection of one request sent on `record`.
    * @returns the failure to report when the server refused that request for its session; undefined otherwise.
    */
   function refusal(record: Generation, error: unknown): McpSessionRefused | undefined {
-    return record.expired !== undefined && sessionRejected(error) ? new McpSessionRefused(record.expired) : undefined
+    if (!expireSession(record, error)) return undefined
+    const expired = record.expired
+    return expired === undefined ? undefined : new McpSessionRefused(expired)
   }
 
   function isStopped(): boolean { return disposed || closureFailure !== undefined }
@@ -397,22 +422,13 @@ export function startConnection(
       // Before startup completes, and on a connection without a session id, these statuses are ordinary answers.
       if (record.connectedAt !== undefined && client.transport?.sessionId !== undefined) {
         if (sessionRejected(error)) {
-          if (!isCurrent(record) || record.expired !== undefined) return
-          record.expired = replacement()
-          // The generation stays open for the reconnect delay: each request the server refuses receives its own
-          // rejection, and a request the server accepted can still return its result.
-          scheduleReconnect('server session expired', record.connectedAt)
-          // No reconnect follows: the timer only closes the generation, after the refused request has rejected
-          // with its own error instead of the closure reason.
-          reconnectTimer ??= setTimeout(() => {
-            reconnectTimer = undefined
-            settling = release(record)
-          })
+          expireSession(record, error)
           return
         }
         if (eventStreamRefused(error)) {
           // A ping the server rejects for its session reports through this handler; any other outcome changes nothing.
-          void record.wire.run(signal => client.ping({ signal, timeout: config.toolCallTimeoutMs })).catch(() => undefined)
+          void record.wire.run(signal => client.ping({ signal, timeout: config.toolCallTimeoutMs }))
+            .catch((error: unknown) => { expireSession(record, error) })
           return
         }
       }
@@ -435,6 +451,7 @@ export function startConnection(
       } catch (error) {
         if (error instanceof McpToolRegistrationError) lost(record, diagnostic(error, 'tool synchronization'))
         // An expired session already has its reconnect pending.
+        else if (expireSession(record, error)) return
         else if (isCurrent(record) && record.expired === undefined) {
           ctx.logger.error(`${label}: tool re-sync failed: ${diagnostic(error, 'tool synchronization')}`)
         }

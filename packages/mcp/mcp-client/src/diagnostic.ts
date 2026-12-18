@@ -155,14 +155,24 @@ const reauthorizationCodes = new Set<string>([OAuthErrorCode.InvalidGrant, OAuth
 /** Wording servers put in an HTTP 400 body when they no longer know the session. */
 const SESSION_REJECTION = /session|not initialized/i
 
+/** JSON-RPC invalid-request code, which servers also use for a session they no longer know. */
+const INVALID_REQUEST = -32600
+
+/** JSON-RPC message naming a session the server no longer knows. */
+const SESSION_NOT_FOUND = /session not found/i
+
 /**
- * Whether the server rejected a POST because it no longer knows the Streamable HTTP session. HTTP 404 is the
+ * Whether the server rejected a request because it no longer knows the Streamable HTTP session. HTTP 404 is the
  * specified answer; HTTP 400 counts only when its body names the session, because servers also answer malformed
- * requests with 400.
+ * requests with 400; a JSON-RPC -32600 error counts only when its message names a missing session, because servers
+ * also answer invalid requests with -32600.
  * @param error - SDK error from a connection that holds a session id.
  * @returns true when later requests can succeed only after a new `initialize`.
  */
 export function sessionRejected(error: unknown): boolean {
+  if (ProtocolError.isInstance(error)) {
+    return error.code === INVALID_REQUEST && SESSION_NOT_FOUND.test(error.message)
+  }
   if (!(error instanceof SdkHttpError) || error.code !== SdkErrorCode.ClientHttpNotImplemented) return false
   if (error.status === 404) return true
   const body = error.data.text

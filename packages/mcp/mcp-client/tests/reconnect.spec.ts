@@ -185,6 +185,11 @@ function rejectNextCall(client: InstanceType<typeof MockClient>, status?: number
   mockCallTool.mockImplementationOnce(rejected(client, status, text))
 }
 
+/** A tool call whose HTTP 200 JSON-RPC response carries a protocol error; the SDK rejects the call without `onerror`. */
+function protocolRejected(code: number, message: string): () => Promise<never> {
+  return () => Promise.reject(new ProtocolError(code, message))
+}
+
 /** A request the server accepted and never answers; the SDK rejects an aborted request as a timeout carrying the abort reason's text. */
 function unanswered(options: unknown): Promise<never> {
   const { signal } = options as { signal: AbortSignal }
@@ -438,6 +443,48 @@ describe('reconnect supervisor', () => {
     // The same request goes to the expired connection and once to its replacement.
     expect(mockCallTool.mock.calls.map(call => call[0])).toEqual(Array.from({ length: 2 }, () => ({ name: 'remote', arguments: { key: 'value' } })))
     expect(mockCallTool.mock.contexts).toEqual([instances[0], instances[1]])
+  })
+
+  it('reconnects after an HTTP 200 JSON-RPC -32600 "Session not found" response and sends the rejected call again', async () => {
+    const { cell } = await connectWithSession(quickReconnect())
+    mockCallTool.mockReset().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    mockCallTool.mockImplementationOnce(protocolRejected(-32600, 'Session not found'))
+    const reconnecting: string[] = []
+    cell.onChange((value) => { if (value.state === 'reconnecting') reconnecting.push(value.lastError) })
+    mockListTools.mockResolvedValue(listing('remote', 'revived'))
+
+    expect(await callRemote()).toMatchObject({ isError: false, content: [{ type: 'text', text: 'ok' }] })
+
+    expect(reconnecting).toEqual(['server session expired'])
+    expect(cell.current()).toMatchObject({ state: 'connected', toolCount: 2 })
+    expect(mockConnect).toHaveBeenCalledTimes(2)
+    expect(mockCallTool.mock.calls.map(call => call[0])).toEqual(Array.from({ length: 2 }, () => ({ name: 'remote', arguments: { key: 'value' } })))
+    expect(mockCallTool.mock.contexts).toEqual([instances[0], instances[1]])
+  })
+
+  it('does not reconnect when a tool call fails with a generic JSON-RPC -32600 "Invalid Request" error', async () => {
+    const { cell } = await connectWithSession(quickReconnect())
+    mockCallTool.mockRejectedValueOnce(new ProtocolError(-32600, 'Invalid Request'))
+
+    expect((await callRemote()).error).toMatchObject({
+      message: 'MCP tool "remote" failed: JSON-RPC error -32600: Invalid Request',
+      info: { name: 'McpToolError', code: 'MCP_REQUEST_FAILED' },
+    })
+    await sleep(30)
+    expect(instances).toHaveLength(1)
+    expect(mockCallTool).toHaveBeenCalledTimes(1)
+    expect(cell.current()).toMatchObject({ state: 'connected' })
+  })
+
+  it('reports the rejected call as not run when its HTTP 200 JSON-RPC -32600 retry is rejected too', async () => {
+    await connectWithSession(quickReconnect())
+    mockCallTool.mockReset().mockImplementation(protocolRejected(-32600, 'Session not found'))
+
+    expect((await callRemote()).error).toEqual(SESSION_EXPIRED_NOT_RUN)
+    expect(mockCallTool.mock.contexts).toEqual([instances[0], instances[1]])
+    await vi.waitFor(() => { expect(instances).toHaveLength(3) })
+    await sleep(30)
+    expect(mockCallTool).toHaveBeenCalledTimes(2)
   })
 
   it('sends again every call the server rejects before the reconnect delay ends, and no call still awaiting its answer then', async () => {
