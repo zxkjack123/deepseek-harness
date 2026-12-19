@@ -733,7 +733,9 @@ describe('late replies', () => {
 
     expect(agent.steer).toHaveBeenCalledOnce()
     const steered = agent.steer.mock.calls[0]![0]
-    expect(steered.source).toEqual({ kind: 'user-question-reply', callId: timedCallId, outcome: 'answered' })
+    expect(steered.source).toEqual({
+      kind: 'user-question-reply', callId: timedCallId, outcome: 'answered', answerSource: 'host',
+    })
     expect(replyText(steered)).toEqual({
       kind: 'answer_to_pending_question', tool: 'ask_user_question', callId: timedCallId,
       questions: timedQuestions, answers: batch.answers,
@@ -761,8 +763,8 @@ describe('late replies', () => {
     expect(ctx.userQuestions.answer(agent, secondCallId, batch)).toBe(true)
     expect(ctx.userQuestions.answer(agent, timedCallId, batch)).toBe(true)
     expect(agent.queuedMessages.map(message => message.source)).toEqual([
-      { kind: 'user-question-reply', callId: secondCallId, outcome: 'answered' },
-      { kind: 'user-question-reply', callId: timedCallId, outcome: 'answered' },
+      { kind: 'user-question-reply', callId: secondCallId, outcome: 'answered', answerSource: 'host' },
+      { kind: 'user-question-reply', callId: timedCallId, outcome: 'answered', answerSource: 'host' },
     ])
     expect(agent.queuedTurns).toEqual([])
     await ctx.fiber.dispose()

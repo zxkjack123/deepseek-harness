@@ -230,7 +230,13 @@ export class UserQuestionService extends TypertRemoteService {
         'BAD_ANSWER')
     }
     const message = createUserMessage({
-      source: { kind: 'user-question-reply', callId, outcome: 'answered' },
+      // A Gateway-dispatched Remote call carries an invocation; a direct
+      // in-process Host call has none. Web and TUI share the Remote route and
+      // carry no Client kind on the wire, so both record as `'remote'`.
+      source: {
+        kind: 'user-question-reply', callId, outcome: 'answered',
+        answerSource: this.ctx.invocation === undefined ? 'host' : 'remote',
+      },
       content: [{
         type: 'text',
         text: JSON.stringify({

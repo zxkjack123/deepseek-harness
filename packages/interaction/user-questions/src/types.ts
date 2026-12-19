@@ -130,9 +130,17 @@ declare module '@deepseek-ai/dsh-llm' {
      * panel persists no reply. Readers preserve this message without the
      * producer; only the `userQuestions` projection reads the kind to close
      * the question and record its answers.
+     * `answerSource` is `'remote'` when the answer arrived through a Remote
+     * Client call and `'host'` when it came from an in-process Host caller;
+     * absent on replies written before the field existed.
      * @persistenceAttribution
      */
-    'user-question-reply': { kind: 'user-question-reply'; callId: ToolCallId; outcome: 'answered' }
+    'user-question-reply': {
+      kind: 'user-question-reply'
+      callId: ToolCallId
+      outcome: 'answered'
+      answerSource?: 'host' | 'remote'
+    }
   }
 }
 
