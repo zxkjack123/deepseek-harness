@@ -414,6 +414,13 @@ export function gatesForMode(selected: Mode): Gate[] {
 
 function ciSharedStaticGates(): Gate[] {
   return [
+    {
+      id: 'workspace-residue',
+      label: 'workspace residue tests',
+      displayCommand: 'python3 scripts/test_check_workspace_residue.py',
+      command: 'python3',
+      args: ['scripts/test_check_workspace_residue.py'],
+    },
     pnpmScript('runtime-closure', 'verify-runtime-closure', { label: 'runtime closure' }),
     pnpmScript('default-product-isolation', 'verify-default-product-isolation', { label: 'default product isolation' }),
     pnpmScript('product-use', 'verify-product-use', { label: 'product package classification' }),

@@ -63,6 +63,10 @@ Before pushing, follow [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/
 - Develop with `build:artifacts`; before claiming completion, run `build:check` after the latest `build:artifacts`, or `build` ([layout](docs/development.md#typescript-project-layout)).
 - **Web browser automation and GIF recording:** launch with `pnpm dsh web --patch apps/web/tests/pin-browse-picker.overlay.yml` to use the [in-page directory picker](apps/web/tests/pin-browse-picker.overlay.yml); omit this override only when testing native picker behavior explicitly.
 
+## Workspace closeout
+
+Before changes, create a persistent external directory: `session_dir="/home/gw/scratch/sessions/${DSH_SESSION_ID:?}"; mkdir -p "$session_dir"`. Run `python3 scripts/check_workspace_residue.py snapshot --workspace "$PWD" --baseline "$session_dir/workspace-baseline.json"`; before closeout run it with `check` instead of `snapshot`, reporting the exit code and all `new_untracked` paths. Use a unique baseline; never replace it or delete pre-existing files to pass. Create the parent first (missing parent returns 2). DSH `/tmp` is isolated per call and cannot hold cross-step baselines. Exit 1 requires resolving or disclosing residue; exit 2 means unverified, including untracked nested Git repositories whose contents cannot be checked. Ignored files, empty directories and tracked edits are excluded. Tests: `python3 scripts/test_check_workspace_residue.py`, enforced by shared CI static gates. These gates require Git and Python 3.9+ available as `python3`, including Windows hosts running static gates; missing Python fails the gate. Windows closeout uses an external persistent directory and its installed Python 3 launcher.
+
 ## Secrets / .env
 
 Windows packaging/signing: [required reading](apps/desktop/windows-signing/README.md).

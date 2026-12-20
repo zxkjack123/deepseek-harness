@@ -34,6 +34,15 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllEnvs())
 
+it('runs workspace residue tests as a blocking Linux static gate', () => {
+  const residue = gatesForMode('ci-static').find(gate => gate.id === 'workspace-residue')
+  expect(residue).toMatchObject({
+    command: 'python3',
+    args: ['scripts/test_check_workspace_residue.py'],
+  })
+  expect(residue?.allowFailure).not.toBe(true)
+})
+
 /**
  * Capture output a gate streams through runGate's streamOutput path.
  * @param onOutput - optional observer called after each captured chunk.
